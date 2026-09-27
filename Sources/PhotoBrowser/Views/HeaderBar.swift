@@ -74,7 +74,7 @@ struct HeaderBar: View {
                 .disabled(!kind.inputRule.canSelect(count: state.selectionCount))
             }
         } label: {
-            Label("排版", systemImage: "photo.artframe")
+            Label("排版", systemImage: "square.grid.2x2")
                 .font(.system(size: 12))
         }
         .menuStyle(.borderlessButton)

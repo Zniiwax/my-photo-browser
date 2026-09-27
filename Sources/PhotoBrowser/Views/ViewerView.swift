@@ -166,9 +166,12 @@ struct ViewerView: View {
                     .disabled(!kind.inputRule.canSelect(count: 1))
                 }
             } label: {
-                // 用「相框里的照片」而不是「三个方块」：后者和左边的侧栏开关同属
-                // macOS 的面板布局图标家族，在查看器里会被读成「切换面板」。
-                Image(systemName: "photo.artframe")
+                // 用「四格」而不是「三个方块 / 相框里的照片」：
+                // 前者（rectangle.3.group）和左边的侧栏开关同属 macOS 的面板布局图标家族，
+                // 而且三个方块大小不一、互相错开，构图本身就不对称；
+                // 相框那个的内芯重心偏下，小尺寸下也不够端正。
+                // 四格是对称的，而且在几个邻居里区分得最开。
+                Image(systemName: "square.grid.2x2")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(width: 26, height: 26)
@@ -177,6 +180,8 @@ struct ViewerView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            // square.grid.2x2 的系统自带名称是「网格视图」，对读屏来说是错的语义。
+            .accessibilityLabel("排版")
             .help("用这一张做版式图")
 
             Button {
