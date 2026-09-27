@@ -39,6 +39,8 @@ public enum LayoutPlanner {
             return threeBand(options: options, sources: used, notes: notes)
         case .filmstrip:
             return filmstrip(options: options, sources: used, notes: notes)
+        case .frame:
+            return frame(options: options, sources: used, notes: notes)
         }
     }
 
@@ -294,6 +296,50 @@ public enum LayoutPlanner {
             // 取色用的是下面那张大图，也就是最后一层。
             colorSourceLayerIndex: layers.count - 1,
             notes: noteKinds)
+    }
+
+    // MARK: - 06 相框
+
+    /// 相框：照片按原尺寸放中间，四边加留白，留白里排机型和曝光参数。
+    ///
+    /// 和别的排版不同，相框的画布是**照片 + 留白**，所以成品是全分辨率的
+    /// （不会被压到 1080 宽）—— 这正是相框该有的样子。
+    static func frame(
+        options: LayoutOptions,
+        sources: [CGImage],
+        notes: [LayoutNoteKind]
+    ) -> LayoutPlan {
+        let photo = sources[0]
+        let template = options.frameTemplateID
+            .flatMap { FrameTemplate.template(id: $0) } ?? FrameTemplate.builtIn[0]
+        let composition = FrameComposer.compose(
+            template: template,
+            info: options.frameInfo ?? FrameInfo(),
+            photoWidth: photo.width,
+            photoHeight: photo.height,
+            marginScale: options.frameMarginScale)
+
+        let layers: [LayoutLayer] = [
+            .solid(
+                rect: CGRect(origin: .zero, size: composition.canvasSize),
+                color: composition.background),
+            .photo(source: PhotoSource(index: 0), rect: composition.photoRect, focus: options.focus)
+        ]
+
+        return LayoutPlan(
+            kind: .frame,
+            canvasSize: composition.canvasSize,
+            layers: layers,
+            colors: ["bg_color": composition.background],
+            geometry: [
+                "pad_left": Double(composition.photoRect.minX),
+                "pad_top": Double(composition.photoRect.minY),
+                "pad_bottom": Double(composition.canvasSize.height - composition.photoRect.maxY),
+                "lines": Double(composition.lineCount)
+            ],
+            sourceIndices: [0],
+            frameTexts: composition.texts,
+            notes: notes)
     }
 
     // MARK: - 05 胶片条

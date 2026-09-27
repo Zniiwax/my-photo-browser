@@ -323,6 +323,13 @@ struct LayoutStudioView: View {
 
                 section("画布") {
                     VStack(alignment: .leading, spacing: 8) {
+                        if model.kind == .frame {
+                            // 相框的画布是「照片 + 留白」，成品是全分辨率的，
+                            // 所以比例和尺寸档对它没有意义。
+                            Text("跟照片同尺寸 + 留白 · \(model.canvasSizeText ?? "—")")
+                                .font(DS.Text.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
                         Picker("", selection: Binding(
                             get: { model.options.ratio },
                             set: { model.setRatio($0) })) {
@@ -349,6 +356,7 @@ struct LayoutStudioView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
+                        }
                         }
                     }
                 }
@@ -450,7 +458,25 @@ struct LayoutStudioView: View {
         case .filmstrip:
             slider("条缝", value: $model.options.seamRatio, range: 0.005...0.06, format: percent)
             stepper("条数", value: $model.options.frames, range: 1...5)
+        case .frame:
+            frameOptions
         }
+    }
+
+    /// 相框的专属参数：选模板 + 调留白。
+    @ViewBuilder
+    private var frameOptions: some View {
+        Picker("相框", selection: Binding(
+            get: { model.options.frameTemplateID ?? FrameTemplate.builtIn.first?.id ?? "" },
+            set: { model.setFrameTemplate($0) })) {
+            ForEach(FrameTemplate.builtIn) { template in
+                Text(template.name).tag(template.id)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+
+        slider("留白", value: $model.options.frameMarginScale, range: 0.5...1.8, format: percent)
     }
 
     private func percent(_ value: Double) -> String {

@@ -67,6 +67,15 @@ public struct LayoutOptions: Sendable, Equatable {
     /// 用户指定的色块 / 底色 / 色带颜色，给了就跳过自动取色。
     public var fixedColor: LayoutColor?
 
+    // MARK: 相框
+
+    /// 用哪个相框模板（`FrameTemplate.builtIn` 里的 id）。nil = 用第一个。
+    public var frameTemplateID: String?
+    /// 这一张的拍摄信息。逐张不同，所以由调用方在生成每一份计划前填好。
+    public var frameInfo: FrameInfo?
+    /// 留白的缩放倍数（界面上那个「留白」滑杆）。
+    public var frameMarginScale: CGFloat = 1
+
     // MARK: 01 色块 + 单图
 
     /// 上方色块占画布高度的比例。
@@ -125,6 +134,10 @@ public struct LayoutOptions: Sendable, Equatable {
         case .filmstrip:
             options.ratio = .r3x4
             options.seamRatio = 0.022
+        case .frame:
+            // 相框的画布是「照片 + 留白」，跟照片自己的尺寸走，不用比例预设。
+            options.ratio = .auto
+            options.frameTemplateID = FrameTemplate.builtIn.first?.id
         }
         return options
     }

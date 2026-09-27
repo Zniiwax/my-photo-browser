@@ -50,6 +50,8 @@ public struct LayoutPlan: Sendable, Equatable {
     /// 取色用的是哪一层（色块 / 底色 / 色带对应的那张照片）。
     /// 「在预览上点一下取色」要靠它把点击位置换回源图坐标。
     public let colorSourceLayerIndex: Int?
+    /// 相框上的文字。画在所有图层之上。
+    public let frameTexts: [FrameTextPlacement]
     public let notes: [LayoutNoteKind]
 
     public init(
@@ -62,6 +64,7 @@ public struct LayoutPlan: Sendable, Equatable {
         tileRects: [CGRect] = [],
         sourceIndices: [Int] = [],
         colorSourceLayerIndex: Int? = nil,
+        frameTexts: [FrameTextPlacement] = [],
         notes: [LayoutNoteKind] = []
     ) {
         self.kind = kind
@@ -73,6 +76,7 @@ public struct LayoutPlan: Sendable, Equatable {
         self.tileRects = tileRects
         self.sourceIndices = sourceIndices
         self.colorSourceLayerIndex = colorSourceLayerIndex
+        self.frameTexts = frameTexts
         self.notes = notes
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+import CoreText
 
 /// 读排版用的源图。
 public enum LayoutImageLoader {
@@ -77,6 +78,11 @@ public enum LayoutRenderer {
             }
         }
 
+        // 相框文字画在所有图层之上。
+        for text in plan.frameTexts {
+            drawFrameText(text, context: context)
+        }
+
         return context.makeImage()
     }
 
@@ -127,5 +133,64 @@ public enum LayoutRenderer {
             end: CGPoint(x: rect.midX, y: rect.maxY),
             options: [])
         context.restoreGState()
+    }
+
+    // MARK: - 相框文字
+
+    /// 画一行相框文字。锚点是基准位置，`align` 决定文字相对锚点怎么放。
+    static func drawFrameText(_ text: FrameTextPlacement, context: CGContext) {
+        guard !text.string.isEmpty, text.pointSize > 0 else { return }
+
+        let font = frameFont(role: text.role, size: text.pointSize, bold: text.weight.isBold)
+        // 用 CoreText 的属性键，不走 AppKit 的便利扩展 —— Core 层不依赖 UI 框架。
+        var attributes: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: text.color.cgColor
+        ]
+        if text.tracking != 0 { attributes[kCTKernAttributeName] = text.tracking }
+
+        guard let attributed = CFAttributedStringCreate(
+            nil, text.string as CFString, attributes as CFDictionary) else { return }
+        let line = CTLineCreateWithAttributedString(attributed)
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+
+        let offsetX: CGFloat
+        switch text.align {
+        case .start: offsetX = 0
+        case .center: offsetX = -width / 2
+        case .end: offsetX = -width
+        }
+
+        context.saveGState()
+        context.translateBy(x: text.anchorPoint.x, y: text.anchorPoint.y)
+        if text.rotation != 0 {
+            context.rotate(by: text.rotation * .pi / 180)
+        }
+        // 上下文是「y 向下」的，文字矩阵要翻回来才正着。
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        // 纵向以行的视觉中心对齐锚点。
+        context.textPosition = CGPoint(x: offsetX, y: (ascent - descent) / 2)
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    /// 相框字体：模板写角色，这里映射到具体字体 —— 换字体不用改模板。
+    static func frameFont(role: FrameFontRole, size: CGFloat, bold: Bool) -> CTFont {
+        switch role {
+        case .grotesk:
+            let type: CTFontUIFontType = bold ? .emphasizedSystem : .system
+            return CTFontCreateUIFontForLanguage(type, size, nil)
+                ?? CTFontCreateWithName("HelveticaNeue" as CFString, size, nil)
+        case .serif:
+            return CTFontCreateWithName((bold ? "Georgia-Bold" : "Georgia") as CFString, size, nil)
+        case .mono:
+            return CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo") as CFString, size, nil)
+        case .hand:
+            return CTFontCreateWithName("BradleyHandITCTT-Bold" as CFString, size, nil)
+        }
     }
 }

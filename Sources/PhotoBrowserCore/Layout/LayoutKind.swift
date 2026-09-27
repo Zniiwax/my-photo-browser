@@ -7,6 +7,7 @@ public enum LayoutKind: String, CaseIterable, Sendable, Identifiable {
     case scatterCollage = "scatter-collage"
     case threeBand = "three-band"
     case filmstrip
+    case frame
 
     public var id: String { rawValue }
 }
@@ -51,7 +52,7 @@ extension LayoutKind {
     public var usesSampledColor: Bool {
         switch self {
         case .colorBlockSingle, .insetPhoto, .threeBand: return true
-        case .scatterCollage, .filmstrip: return false
+        case .scatterCollage, .filmstrip, .frame: return false
         }
     }
 
@@ -76,6 +77,9 @@ extension LayoutKind {
         case .filmstrip:
             // 默认 3 条。
             return LayoutInputRule(minimum: 3, recommended: 3, maximum: 3, perInput: false)
+        case .frame:
+            // 给单张照片加相框，每张各出一张。
+            return LayoutInputRule(minimum: 1, recommended: 1, maximum: 1, perInput: true)
         }
     }
 }

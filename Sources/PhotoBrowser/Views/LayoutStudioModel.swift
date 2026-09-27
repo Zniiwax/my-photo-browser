@@ -125,6 +125,12 @@ final class LayoutStudioModel: ObservableObject {
         render()
     }
 
+    func setFrameTemplate(_ id: String) {
+        guard options.frameTemplateID != id else { return }
+        options.frameTemplateID = id
+        render()
+    }
+
     /// 当前成品的像素尺寸（画布比例 × 尺寸档），用于界面上直接显示。
     var canvasSizeText: String? {
         guard let size = currentPlan?.canvasSize else { return nil }
@@ -191,7 +197,7 @@ final class LayoutStudioModel: ObservableObject {
         case .colorBlockSingle: return "色块颜色"
         case .insetPhoto: return "底色"
         case .threeBand: return "色带颜色"
-        case .scatterCollage, .filmstrip: return nil
+        case .scatterCollage, .filmstrip, .frame: return nil
         }
     }
 
@@ -348,9 +354,25 @@ final class LayoutStudioModel: ObservableObject {
 
             let batch = ImageBatch(images: sources)
             let wantsColor = kind.usesSampledColor
+
+            // 相框要逐张的拍摄信息 —— 每张各出一个相框，用的当然是各自的 EXIF。
+            var frameInfos: [FrameInfo?] = Array(repeating: nil, count: sources.count)
+            if kind == .frame {
+                for (index, entry) in loaded.enumerated() {
+                    let details = await MediaMetadataReader.loadDetails(
+                        url: entry.item.url,
+                        kind: entry.item.kind,
+                        fileSize: entry.item.fileSize,
+                        fileDate: entry.item.fileDate)
+                    frameInfos[index] = FrameInfo(details)
+                }
+                guard !Task.isCancelled else { return }
+            }
+
             let result = await Task.detached(priority: .userInitiated) {
                 () -> ([CGImage], [LayoutPlan], LayoutColor?) in
-                let plans = Self.makePlans(kind: kind, options: options, sources: batch.images)
+                let plans = Self.makePlans(
+                    kind: kind, options: options, sources: batch.images, frameInfos: frameInfos)
                 var images: [CGImage] = []
                 for plan in plans {
                     if let image = LayoutRenderer.render(plan: plan, sources: batch.images) {
@@ -380,11 +402,14 @@ final class LayoutStudioModel: ObservableObject {
     nonisolated private static func makePlans(
         kind: LayoutKind,
         options: LayoutOptions,
-        sources: [CGImage]
+        sources: [CGImage],
+        frameInfos: [FrameInfo?]
     ) -> [LayoutPlan] {
         if kind.inputRule.perInput {
-            return sources.compactMap {
-                LayoutPlanner.plan(kind: kind, options: options, sources: [$0])
+            return sources.enumerated().compactMap { index, image in
+                var perSource = options
+                perSource.frameInfo = frameInfos.indices.contains(index) ? frameInfos[index] : nil
+                return LayoutPlanner.plan(kind: kind, options: perSource, sources: [image])
             }
         }
         return LayoutPlanner.plan(kind: kind, options: options, sources: sources).map { [$0] } ?? []
