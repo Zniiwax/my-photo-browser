@@ -17,9 +17,11 @@ public final class AppPersistence {
         static let scrollFolderPath = "scrollFolderPath"
         static let showVideos = "showVideos"
         static let sortMode = "sortMode"
+        static let sortOrder = "sortOrder"
         static let showViewerThumbnails = "showViewerThumbnails"
         static let showViewerInfo = "showViewerInfo"
         static let galleryDensity = "galleryDensity"
+        static let deletePairedRawJPEG = "deletePairedRawJPEG"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -148,6 +150,12 @@ public final class AppPersistence {
         set { defaults.set(newValue, forKey: Key.sortMode) }
     }
 
+    /// 排序顺序（ascending / descending）。
+    public var sortOrder: String {
+        get { defaults.string(forKey: Key.sortOrder) ?? "ascending" }
+        set { defaults.set(newValue, forKey: Key.sortOrder) }
+    }
+
     /// 查看器里是否显示左侧缩略图列表。
     public var showViewerThumbnails: Bool {
         get {
@@ -170,5 +178,14 @@ public final class AppPersistence {
     public var galleryDensity: String {
         get { defaults.string(forKey: Key.galleryDensity) ?? MasonryDensity.standard.rawValue }
         set { defaults.set(newValue, forKey: Key.galleryDensity) }
+    }
+
+    /// 删除照片时，是否连同同名的 RAW / JPEG 兄弟文件一起删。默认开启。
+    public var deletePairedRawJPEG: Bool {
+        get {
+            if defaults.object(forKey: Key.deletePairedRawJPEG) == nil { return true }
+            return defaults.bool(forKey: Key.deletePairedRawJPEG)
+        }
+        set { defaults.set(newValue, forKey: Key.deletePairedRawJPEG) }
     }
 }

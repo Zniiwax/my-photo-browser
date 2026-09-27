@@ -74,6 +74,25 @@ public final class ThumbnailProvider: @unchecked Sendable {
         cache.removeAllObjects()
     }
 
+    /// 丢弃某个文件的所有缓存档位。
+    /// 文件被删除后调用，避免同一路径以后被别的照片复用时读到旧图。
+    public func evict(url: URL) {
+        let prefix = url.path + "|"
+        for bucket in Self.buckets {
+            cache.removeObject(forKey: Self.cacheKey(url: url, bucket: bucket) as NSString)
+        }
+
+        let cancelled = lock.withLock { () -> [Task<CGImage?, Never>] in
+            let keys = inflight.keys.filter { $0.hasPrefix(prefix) }
+            var tasks: [Task<CGImage?, Never>] = []
+            for key in keys {
+                if let task = inflight.removeValue(forKey: key) { tasks.append(task) }
+            }
+            return tasks
+        }
+        for task in cancelled { task.cancel() }
+    }
+
     // MARK: - 实际加载
 
     static func load(url: URL, bucket: Int) async -> CGImage? {

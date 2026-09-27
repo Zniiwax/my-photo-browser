@@ -17,6 +17,7 @@ final class ViewerKeyMonitor {
     var onFullScreen: (() -> Void)?
     var onToggleThumbnailStrip: (() -> Void)?
     var onToggleInfo: (() -> Void)?
+    var onDelete: (() -> Void)?
     var onScrollZoom: ((CGFloat) -> Void)?
     var onSwipe: ((Bool) -> Void)?
     /// 鼠标是否停在左右面板上：是的话滚轮交给面板自己处理（滚列表），不再缩放图片。
@@ -72,6 +73,7 @@ final class ViewerKeyMonitor {
         case 18: onActualSize?(); return true            // 1
         case 24, 69: onZoomIn?(); return true            // = / 小键盘 +
         case 27, 78: onZoomOut?(); return true           // - / 小键盘 -
+        case 51, 117: onDelete?(); return true           // ⌫ / forward delete
         default: break
         }
 

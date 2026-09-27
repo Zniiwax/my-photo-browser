@@ -10,6 +10,10 @@ struct HeaderBar: View {
         HStack(alignment: .center, spacing: 12) {
             titleBlock
 
+            if state.hasSelection {
+                selectionBar
+            }
+
             Spacer(minLength: 8)
 
             if state.isScanning {
@@ -25,6 +29,30 @@ struct HeaderBar: View {
         .padding(.horizontal, 20)
         .frame(height: 58)
         .background(.bar)
+    }
+
+    /// 有选中项时出现：数量 + 删除 + 取消。
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Text("已选 \(state.selectionCount) 项")
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+
+            Button("移到废纸篓") { state.deleteSelection() }
+                .buttonStyle(.borderless)
+                .font(.system(size: 12))
+                .help("移到废纸篓（⌘⌫）")
+
+            Button("取消") { state.clearSelection() }
+                .buttonStyle(.borderless)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
     /// 标题区：App 名或当前文件夹名 + 数量副标题。
@@ -119,7 +147,17 @@ struct HeaderBar: View {
             }
             .pickerStyle(.inline)
 
+            Picker("顺序", selection: $state.sortOrder) {
+                ForEach(MediaSortOrder.allCases) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+
             Toggle("显示视频", isOn: $state.showVideos)
+
+            Toggle("RAW / JPEG 成对删除", isOn: $state.deletePairedRawJPEG)
+                .help("删除照片时，连同同名的 RAW / JPEG 一起移到废纸篓")
 
             Picker("显示密度", selection: $state.density) {
                 ForEach(MasonryDensity.allCases) { density in

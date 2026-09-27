@@ -50,4 +50,9 @@ public enum ImageLoader {
         }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
+
+    /// 丢弃某个文件的缓存原图（删除后调用，避免路径复用读到旧图）。
+    public static func evict(url: URL) {
+        cache.removeObject(forKey: url.path as NSString)
+    }
 }

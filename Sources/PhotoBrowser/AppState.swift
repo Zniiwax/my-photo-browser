@@ -35,18 +35,8 @@ final class AppState: ObservableObject {
         case failed(String)
     }
 
-    enum SortMode: String, CaseIterable, Identifiable {
-        case fileName
-        case captureTime
-
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .fileName: return "文件名"
-            case .captureTime: return "拍摄时间"
-            }
-        }
-    }
+    /// 排序依据与顺序都定义在 Core 里（可单测），这里只补界面文案。
+    typealias SortMode = MediaSortKey
 
     // MARK: - 发布状态
 
@@ -60,6 +50,8 @@ final class AppState: ObservableObject {
     @Published private(set) var metadataResolvedCount = 0
     @Published private(set) var banner: Banner?
     @Published private(set) var viewerItemID: String?
+    /// 瀑布流里通过 ⌘ 点击 / ⇧ 点击 / ⌘A 选中的条目。
+    @Published private(set) var selectedIDs: Set<String> = []
     @Published var isDropTargeted = false
     @Published private(set) var recentFolderName: String?
     @Published private(set) var recentFolderAvailable = false
@@ -80,6 +72,15 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 升序 / 降序。对「文件名」和「拍摄时间」都生效。
+    @Published var sortOrder: MediaSortOrder {
+        didSet {
+            guard sortOrder != oldValue else { return }
+            persistence.sortOrder = sortOrder.rawValue
+            rebuildDisplay(applySort: true)
+        }
+    }
+
     /// 瀑布流显示密度（紧凑 / 标准 / 大图）。
     @Published var density: MasonryDensity {
         didSet {
@@ -88,9 +89,24 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 删除照片时是否连同同名的 RAW / JPEG 兄弟文件一起删（默认开启）。
+    @Published var deletePairedRawJPEG: Bool {
+        didSet {
+            guard deletePairedRawJPEG != oldValue else { return }
+            persistence.deletePairedRawJPEG = deletePairedRawJPEG
+        }
+    }
+
     // MARK: - 内部
 
+    /// 一批删除的撤销信息。
+    private struct TrashUndo {
+        let entries: [(index: Int, item: MediaItem)]
+        let results: [TrashResult]
+    }
+
     let persistence: AppPersistence
+    private let trashService = TrashService.default
     private var scanTask: Task<Void, Never>?
     private var metadataTasks: [Task<Void, Never>] = []
     private var bannerTask: Task<Void, Never>?
@@ -101,6 +117,10 @@ final class AppState: ObservableObject {
     private var pendingTopItemID: String?
     private var pendingScrollOffset: CGFloat = 0
     private var didLaunch = false
+    /// 已经移入废纸篓的路径：挡住扫描过程中迟到的批次，避免删掉的照片又冒出来。
+    private var trashedIDs: Set<String> = []
+    private var lastTrash: TrashUndo?
+    private var selectionAnchorID: String?
 
     // MARK: - 初始化
 
@@ -108,7 +128,9 @@ final class AppState: ObservableObject {
         self.persistence = persistence
         self.showVideos = persistence.showVideos
         self.sortMode = SortMode(rawValue: persistence.sortMode) ?? .fileName
+        self.sortOrder = MediaSortOrder(rawValue: persistence.sortOrder) ?? .ascending
         self.density = MasonryDensity(rawValue: persistence.galleryDensity) ?? .standard
+        self.deletePairedRawJPEG = persistence.deletePairedRawJPEG
         self.recentFolderName = persistence.recentFolderName
         self.recentFolderAvailable = persistence.resolvedRecentFolder() != nil
     }
@@ -192,6 +214,10 @@ final class AppState: ObservableObject {
         pendingTopItemID = nil
         pendingScrollOffset = 0
         didHandleRestore = false
+        selectedIDs = []
+        selectionAnchorID = nil
+        trashedIDs = []
+        lastTrash = nil
         phase = .scanning
         isScanning = true
         scanGeneration += 1
@@ -230,6 +256,10 @@ final class AppState: ObservableObject {
         counts = MediaCounts()
         issueCount = 0
         viewerItemID = nil
+        selectedIDs = []
+        selectionAnchorID = nil
+        trashedIDs = []
+        lastTrash = nil
         isScanning = false
         phase = .empty
     }
@@ -267,14 +297,16 @@ final class AppState: ObservableObject {
     }
 
     private func append(_ items: [MediaItem]) {
-        guard !items.isEmpty else { return }
-        for item in items {
+        // 扫描期间被删掉的文件可能还在后续批次里，这里挡掉。
+        let fresh = trashedIDs.isEmpty ? items : items.filter { !trashedIDs.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        for item in fresh {
             indexByID[item.id] = allItems.count
             allItems.append(item)
             counts.add(item.kind)
         }
         rebuildDisplay(applySort: false)
-        resolveMetadata(for: items)
+        resolveMetadata(for: fresh)
     }
 
     private func finish(_ summary: ScanSummary) {
@@ -293,13 +325,8 @@ final class AppState: ObservableObject {
     /// 在扫描过程中只过滤不排序，避免照片墙在扫描期间不断重排。
     private func rebuildDisplay(applySort: Bool) {
         var items = showVideos ? allItems : allItems.filter { !$0.kind.isVideo }
-        if applySort && sortMode == .captureTime {
-            items = items.sorted { lhs, rhs in
-                if lhs.sortDate == rhs.sortDate {
-                    return lhs.fileName.localizedStandardCompare(rhs.fileName) == .orderedAscending
-                }
-                return lhs.sortDate < rhs.sortDate
-            }
+        if applySort {
+            items = MediaSorting.sorted(items, by: sortMode, order: sortOrder)
         }
         // 注意：MediaItem 只按 id 判等，因此这里不能做去重判断，
         // 否则解析出尺寸 / 时长后 UI 不会刷新。
@@ -369,6 +396,219 @@ final class AppState: ObservableObject {
         guard changed else { return }
         // 扫描结束后才按拍摄时间重排，避免扫描期间跳动。
         rebuildDisplay(applySort: !isScanning)
+    }
+
+    // MARK: - 瀑布流选择
+
+    var hasSelection: Bool { !selectedIDs.isEmpty }
+    var selectionCount: Int { selectedIDs.count }
+
+    func isSelected(_ id: String) -> Bool { selectedIDs.contains(id) }
+
+    /// 普通点击打开查看器并清空选择；⌘ 点击加减单项；⇧ 点击按当前顺序连选。
+    func handleCellTap(itemID: String, command: Bool, shift: Bool) {
+        if command {
+            toggleSelection(itemID)
+            return
+        }
+        if shift, let anchor = selectionAnchorID ?? selectedIDs.first {
+            selectRange(from: anchor, to: itemID)
+            return
+        }
+        clearSelection()
+        openViewer(itemID: itemID)
+    }
+
+    func toggleSelection(_ id: String) {
+        if selectedIDs.contains(id) {
+            selectedIDs.remove(id)
+        } else {
+            selectedIDs.insert(id)
+        }
+        selectionAnchorID = id
+    }
+
+    func selectRange(from anchorID: String, to targetID: String) {
+        guard let start = displayItems.firstIndex(where: { $0.id == anchorID }),
+              let end = displayItems.firstIndex(where: { $0.id == targetID }) else { return }
+        let range = start <= end ? start...end : end...start
+        selectedIDs.formUnion(displayItems[range].map(\.id))
+    }
+
+    func selectAll() {
+        guard !displayItems.isEmpty else { return }
+        selectedIDs = Set(displayItems.map(\.id))
+        selectionAnchorID = displayItems.first?.id
+    }
+
+    func clearSelection() {
+        selectedIDs = []
+        selectionAnchorID = nil
+    }
+
+    // MARK: - 删除（移到废纸篓）
+
+    /// 当前上下文里有没有可删除的东西：查看器打开着，或者瀑布流里有选中项。
+    var canDeleteFromContext: Bool { viewerItemID != nil || hasSelection }
+
+    /// 菜单 / 快捷键入口：查看器优先，其次是瀑布流里选中的那批。
+    func deleteFromContext() {
+        if let viewerItemID {
+            moveToTrash([viewerItemID])
+        } else if !selectedIDs.isEmpty {
+            moveToTrash(Array(selectedIDs))
+        }
+    }
+
+    func deleteSelection() {
+        moveToTrash(Array(selectedIDs))
+    }
+
+    /// 把指定条目移到废纸篓（永远可恢复，不做永久删除）。
+    func moveToTrash(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+
+        let requested = Set(ids)
+        let expanded = MediaPairing.expand(
+            ids: requested,
+            in: allItems,
+            pairRawAndPhoto: deletePairedRawJPEG)
+        let byID = Dictionary(allItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let targets = expanded.compactMap { byID[$0] }
+        guard !targets.isEmpty else { return }
+
+        let paired = expanded.count > requested.count
+        let urls = targets.map(\.url)
+        let generation = scanGeneration
+        let service = trashService
+
+        Task { [weak self] in
+            let results = await Task.detached(priority: .userInitiated) {
+                service.moveToTrash(urls: urls)
+            }.value
+            guard let self, generation == self.scanGeneration else { return }
+            self.applyTrash(results, paired: paired)
+        }
+    }
+
+    private func applyTrash(_ results: [TrashResult], paired: Bool) {
+        let succeeded = results.filter(\.succeeded)
+        let failures = results.filter { !$0.succeeded }
+
+        guard !succeeded.isEmpty else {
+            showBanner("删除失败：\(failures.first?.error ?? "未知错误")")
+            return
+        }
+
+        let removedIDs = Set(succeeded.map(\.id))
+        let removedEntries = allItems.enumerated()
+            .filter { removedIDs.contains($0.element.id) }
+            .map { (index: $0.offset, item: $0.element) }
+        guard !removedEntries.isEmpty else { return }
+
+        // 先把查看器指向幸存的那一张，再移除数据。
+        // 这几步都在同一轮同步执行，SwiftUI 只会渲染最终状态，
+        // 不会出现大图先变空白、再重新出现的中间帧。
+        if let current = viewerItemID, removedIDs.contains(current) {
+            viewerItemID = survivorID(after: current, removing: removedIDs)
+        }
+
+        allItems.removeAll { removedIDs.contains($0.id) }
+        reindex()
+        for entry in removedEntries { counts.remove(entry.item.kind) }
+        trashedIDs.formUnion(removedIDs)
+        for result in succeeded { evictCaches(for: result.originalURL) }
+
+        selectedIDs.subtract(removedIDs)
+        if let anchor = selectionAnchorID, removedIDs.contains(anchor) { selectionAnchorID = nil }
+
+        rebuildDisplay(applySort: false)
+
+        lastTrash = TrashUndo(
+            entries: removedEntries,
+            results: succeeded.filter(\.canRestore))
+        persistence.lastViewedItemPath = viewerItemID
+
+        if allItems.isEmpty {
+            viewerItemID = nil
+            phase = .emptyFolder
+        }
+
+        var message = "已把 \(removedEntries.count) 项移到废纸篓"
+        if paired && removedEntries.count > 1 { message += "（含同名的 RAW / JPEG）" }
+        if !failures.isEmpty { message += "，\(failures.count) 项失败" }
+        showBanner(message, actionTitle: "撤销", duration: 10) { [weak self] in
+            self?.undoLastTrash()
+        }
+    }
+
+    /// 撤销上一次删除：把文件从废纸篓挪回原位，并按原下标插回列表。
+    func undoLastTrash() {
+        guard let undo = lastTrash, !undo.results.isEmpty else {
+            showBanner("没有可撤销的删除。")
+            return
+        }
+        lastTrash = nil
+
+        let restorable = undo.results
+        let generation = scanGeneration
+        let entries = undo.entries
+
+        Task { [weak self] in
+            let failures = await Task.detached(priority: .userInitiated) { () -> [String: String] in
+                var failed: [String: String] = [:]
+                for result in restorable {
+                    guard let from = result.trashedURL else { continue }
+                    do {
+                        try FileManager.default.moveItem(at: from, to: result.originalURL)
+                    } catch {
+                        failed[result.id] = (error as NSError).localizedDescription
+                    }
+                }
+                return failed
+            }.value
+
+            guard let self, generation == self.scanGeneration else { return }
+            let restored = entries.filter { !failures.keys.contains($0.item.id) }
+            self.reinsert(restored)
+
+            if failures.isEmpty {
+                self.showBanner("已撤销，恢复 \(restored.count) 项")
+            } else {
+                self.showBanner("恢复了 \(restored.count) 项，\(failures.count) 项失败：\(failures.values.first ?? "")")
+            }
+        }
+    }
+
+    /// 按原下标插回，保持删除前的顺序。
+    private func reinsert(_ entries: [(index: Int, item: MediaItem)]) {
+        guard !entries.isEmpty else { return }
+        for entry in entries.sorted(by: { $0.index < $1.index }) {
+            guard !allItems.contains(where: { $0.id == entry.item.id }) else { continue }
+            allItems.insert(entry.item, at: min(entry.index, allItems.count))
+            counts.add(entry.item.kind)
+            trashedIDs.remove(entry.item.id)
+        }
+        reindex()
+        rebuildDisplay(applySort: false)
+        if phase == .emptyFolder, !allItems.isEmpty { phase = .gallery }
+    }
+
+    /// 删掉某个条目后，查看器应该落到哪一张。
+    private func survivorID(after id: String, removing removed: Set<String>) -> String? {
+        ViewerAdvance.survivor(after: id, removing: removed, in: displayItems)
+    }
+
+    /// 删除后重建下标表：`indexByID` 存的是 `allItems` 的下标，删中间一项会让后面全部错位。
+    private func reindex() {
+        indexByID.removeAll(keepingCapacity: true)
+        indexByID.reserveCapacity(allItems.count)
+        for (index, item) in allItems.enumerated() { indexByID[item.id] = index }
+    }
+
+    private func evictCaches(for url: URL) {
+        ThumbnailProvider.shared.evict(url: url)
+        ImageLoader.evict(url: url)
     }
 
     // MARK: - 查看器
@@ -474,12 +714,22 @@ final class AppState: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([folderURL])
     }
 
-    func showBanner(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    /// 在访达里定位某一张照片。
+    func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func showBanner(
+        _ text: String,
+        actionTitle: String? = nil,
+        duration: TimeInterval = 6,
+        action: (() -> Void)? = nil
+    ) {
         let banner = Banner(text: text, actionTitle: actionTitle, action: action)
         self.banner = banner
         bannerTask?.cancel()
         bannerTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(max(1, duration) * 1_000_000_000))
             guard let self, !Task.isCancelled, self.banner?.id == banner.id else { return }
             self.banner = nil
         }
@@ -498,6 +748,26 @@ extension MasonryDensity {
         case .compact: return "紧凑"
         case .standard: return "标准"
         case .large: return "大图"
+        }
+    }
+}
+
+/// 排序依据在界面上的名字。
+extension MediaSortKey {
+    var title: String {
+        switch self {
+        case .fileName: return "文件名"
+        case .captureTime: return "拍摄时间"
+        }
+    }
+}
+
+/// 排序顺序在界面上的名字。
+extension MediaSortOrder {
+    var title: String {
+        switch self {
+        case .ascending: return "升序"
+        case .descending: return "降序"
         }
     }
 }

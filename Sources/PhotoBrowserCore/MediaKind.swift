@@ -42,4 +42,13 @@ public struct MediaCounts: Sendable, Equatable {
         case .video: video += 1
         }
     }
+
+    /// 删除条目后回退计数（下限为 0，避免异常情况下出现负数）。
+    public mutating func remove(_ kind: MediaKind) {
+        switch kind {
+        case .photo: photo = max(0, photo - 1)
+        case .raw: raw = max(0, raw - 1)
+        case .video: video = max(0, video - 1)
+        }
+    }
 }

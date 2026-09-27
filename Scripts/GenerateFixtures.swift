@@ -203,6 +203,16 @@ let embeddedWritten = writePhotoWithEmbeddedThumbnail(to: embeddedPhoto, width: 
 try? Data("this-is-not-a-real-raw-file".utf8)
     .write(to: rawFolder.appendingPathComponent("IMG_9001.arw"))
 
+// 同名的 RAW + JPEG 一对（验证删除时的成对选择），外加一张没有 RAW 的孤张对照。
+let pairedJPEG = shootA.appendingPathComponent("IMG_4001.jpg")
+let pairedWritten = makeImage(width: 1600, height: 1067, hue: 0.72)
+    .map { writeFile($0, to: pairedJPEG, type: .jpeg) } ?? false
+try? Data("this-is-not-a-real-raw-file".utf8)
+    .write(to: shootA.appendingPathComponent("IMG_4001.arw"))
+let loneJPEG = shootA.appendingPathComponent("IMG_4002.jpg")
+let loneWritten = makeImage(width: 1600, height: 1067, hue: 0.12)
+    .map { writeFile($0, to: loneJPEG, type: .jpeg) } ?? false
+
 // 视频
 let videoOK = makeVideo(
     at: root.appendingPathComponent("VID_0001.mov"),
@@ -221,5 +231,6 @@ print("""
   带内嵌小图的样张：\(embeddedWritten ? "IMG_3001_embedded.jpg（3024×4032，内嵌约 160×120）" : "生成失败")
   视频：\(videoOK ? "1 个（0001.mov）" : "0 个（生成失败）") + 1 个损坏视频
   RAW：1 个损坏文件（用于验证错误文件不阻塞图库）
+  配对样本：IMG_4001.jpg + IMG_4001.arw（同名）+ IMG_4002.jpg（孤张对照）\(pairedWritten && loneWritten ? "" : "（生成失败）")
   其他：说明.txt（不支持）、.hidden.jpg（隐藏）、空文件夹
 """)

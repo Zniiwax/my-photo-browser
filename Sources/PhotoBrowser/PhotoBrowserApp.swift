@@ -28,7 +28,9 @@ struct PhotoBrowserApp: App {
 
 /// 文件菜单：打开文件夹 / 重新扫描 / 关闭文件夹。
 struct AppCommands: Commands {
-    let state: AppState
+    /// 必须是 ObservedObject：用 `let` 的话菜单项只在 App 首次构建时算一次，
+    /// `disabled(...)` 会一直停在启动那一刻的状态。
+    @ObservedObject var state: AppState
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -49,11 +51,23 @@ struct AppCommands: Commands {
                 get: { state.showVideos },
                 set: { state.showVideos = $0 }))
 
+            Toggle("RAW / JPEG 成对删除", isOn: Binding(
+                get: { state.deletePairedRawJPEG },
+                set: { state.deletePairedRawJPEG = $0 }))
+
             Picker("排序", selection: Binding(
                 get: { state.sortMode },
                 set: { state.sortMode = $0 })) {
                 ForEach(AppState.SortMode.allCases) { mode in
                     Text(mode.title).tag(mode)
+                }
+            }
+
+            Picker("顺序", selection: Binding(
+                get: { state.sortOrder },
+                set: { state.sortOrder = $0 })) {
+                ForEach(MediaSortOrder.allCases) { order in
+                    Text(order.title).tag(order)
                 }
             }
 
@@ -64,6 +78,19 @@ struct AppCommands: Commands {
                     Text(density.title).tag(density)
                 }
             }
+        }
+        // 替换掉系统默认的剪贴板组：本 App 没有可编辑文本，而系统自带的
+        // 「全选」会占着 ⌘A 且永远禁用，导致我们自己的全选拿不到这个快捷键。
+        CommandGroup(replacing: .pasteboard) {
+            Button("全选") { state.selectAll() }
+                .keyboardShortcut("a", modifiers: .command)
+                .disabled(state.folderURL == nil)
+
+            Divider()
+
+            Button("移到废纸篓") { state.deleteFromContext() }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(!state.canDeleteFromContext)
         }
     }
 }

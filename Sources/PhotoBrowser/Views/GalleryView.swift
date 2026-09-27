@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import PhotoBrowserCore
 
 /// 滚动偏移的偏好值。
@@ -79,10 +80,18 @@ struct GalleryView: View {
                                         PhotoCell(
                                             item: cell.item,
                                             width: layout.columnWidth,
-                                            height: cell.height)
+                                            height: cell.height,
+                                            isSelected: state.selectedIDs.contains(cell.item.id),
+                                            onDelete: { state.moveToTrash([cell.item.id]) },
+                                            onReveal: { state.revealInFinder(cell.item.url) })
                                         .id(cell.item.id)
                                         .onTapGesture {
-                                            state.openViewer(itemID: cell.item.id)
+                                            // ⌘ 加减选、⇧ 连选，普通点击打开查看器。
+                                            let flags = NSEvent.modifierFlags
+                                            state.handleCellTap(
+                                                itemID: cell.item.id,
+                                                command: flags.contains(.command),
+                                                shift: flags.contains(.shift))
                                         }
                                     }
                                 }

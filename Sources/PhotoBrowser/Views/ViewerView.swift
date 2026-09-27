@@ -153,6 +153,18 @@ struct ViewerView: View {
                 action: toggleInfoPanel)
 
             Button {
+                state.deleteFromContext()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 26, height: 26)
+                    .background(Color.white.opacity(0.06), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("移到废纸篓（⌘⌫）")
+
+            Button {
                 state.closeViewer()
             } label: {
                 Image(systemName: "xmark")
@@ -281,6 +293,7 @@ struct ViewerView: View {
         monitor.onFullScreen = { WindowHelper.toggleFullScreen() }
         monitor.onToggleThumbnailStrip = { toggleThumbnailStrip() }
         monitor.onToggleInfo = { toggleInfoPanel() }
+        monitor.onDelete = { state.deleteFromContext() }
         monitor.isPointerOverPanel = { pointerState.isOverPanel }
         monitor.onScrollZoom = { delta in
             guard !model.isVideo else { return }
