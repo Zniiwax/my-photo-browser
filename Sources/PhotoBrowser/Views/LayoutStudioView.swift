@@ -317,15 +317,35 @@ struct LayoutStudioView: View {
                 }
 
                 section("画布") {
-                    Picker("", selection: Binding(
-                        get: { model.options.ratio },
-                        set: { model.setRatio($0) })) {
-                        ForEach(LayoutOptions.Ratio.allCases) { ratio in
-                            Text(ratio.title).tag(ratio)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("", selection: Binding(
+                            get: { model.options.ratio },
+                            set: { model.setRatio($0) })) {
+                            ForEach(LayoutOptions.Ratio.allCases) { ratio in
+                                Text(ratio.title).tag(ratio)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+
+                        HStack(spacing: 8) {
+                            Picker("", selection: Binding(
+                                get: { model.options.canvasScale },
+                                set: { model.setScale($0) })) {
+                                ForEach(LayoutOptions.CanvasScale.allCases) { scale in
+                                    Text(scale.title).tag(scale)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+
+                            Text(model.canvasSizeText ?? "—")
+                                .font(.system(size: 10))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
                 }
 
                 section("参数") {

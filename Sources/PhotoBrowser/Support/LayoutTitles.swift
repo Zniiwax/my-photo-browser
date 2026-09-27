@@ -87,3 +87,12 @@ extension LayoutOptions.Ratio {
         }
     }
 }
+
+extension LayoutOptions.CanvasScale {
+    var title: String {
+        switch self {
+        case .x1: return "1×"
+        case .x2: return "2×"
+        }
+    }
+}

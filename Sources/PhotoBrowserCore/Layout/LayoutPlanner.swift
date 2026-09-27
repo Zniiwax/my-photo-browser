@@ -357,6 +357,15 @@ public enum LayoutPlanner {
 
     /// 画布尺寸。`auto` 只在内缩单图里是默认值，但它对任何排版都安全可用。
     static func canvasSize(options: LayoutOptions, photo: CGImage) -> CGSize {
+        let base = baseCanvasSize(options: options, photo: photo)
+        let multiplier = options.canvasScale.multiplier
+        guard multiplier != 1 else { return base }
+        return CGSize(
+            width: max(1, (base.width * multiplier).rounded(.toNearestOrEven)),
+            height: max(1, (base.height * multiplier).rounded(.toNearestOrEven)))
+    }
+
+    static func baseCanvasSize(options: LayoutOptions, photo: CGImage) -> CGSize {
         if let canvas = options.canvas, canvas.width >= 1, canvas.height >= 1 {
             return canvas
         }

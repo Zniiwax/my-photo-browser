@@ -40,11 +40,24 @@ public struct LayoutOptions: Sendable, Equatable {
         public var id: String { rawValue }
     }
 
+    /// 导出尺寸档位。画布是按社交平台封面定的规格（3:4 = 1080×1440 等），
+    /// 2x 就是把画布整体放大一倍，给需要更大成品的场合用。
+    public enum CanvasScale: Int, CaseIterable, Sendable, Identifiable {
+        case x1 = 1
+        case x2 = 2
+
+        public var id: Int { rawValue }
+
+        public var multiplier: CGFloat { CGFloat(rawValue) }
+    }
+
     // MARK: 通用
 
     public var ratio: Ratio = .r3x4
     /// 直接指定画布像素尺寸，覆盖 `ratio`。
     public var canvas: CGSize?
+    /// 尺寸档位。会乘到画布尺寸上（包括显式指定的 `canvas`）。
+    public var canvasScale: CanvasScale = .x1
     /// 裁切焦点，0.5 = 居中。
     public var focus: CGPoint = CGPoint(x: 0.5, y: 0.5)
     /// 取色区域（0–1 相对坐标）。nil = 整张。

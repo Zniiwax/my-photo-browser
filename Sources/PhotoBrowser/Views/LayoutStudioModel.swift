@@ -100,6 +100,18 @@ final class LayoutStudioModel: ObservableObject {
         render()
     }
 
+    func setScale(_ scale: LayoutOptions.CanvasScale) {
+        guard options.canvasScale != scale else { return }
+        options.canvasScale = scale
+        render()
+    }
+
+    /// 当前成品的像素尺寸（画布比例 × 尺寸档），用于界面上直接显示。
+    var canvasSizeText: String? {
+        guard let size = currentPlan?.canvasSize else { return nil }
+        return "\(Int(size.width))×\(Int(size.height))"
+    }
+
     func toggleInsetRatio() {
         setRatio(options.ratio == .auto ? .r3x4 : .auto)
     }

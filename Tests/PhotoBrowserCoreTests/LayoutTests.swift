@@ -99,6 +99,55 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(result.notes.contains(.clampedGeometry))
     }
 
+    // MARK: - 尺寸档
+
+    func testScaleDoublesTheCanvas() {
+        var options = LayoutOptions.defaults(for: .colorBlockSingle)
+        options.canvasScale = .x2
+
+        let result = plan(.colorBlockSingle, options: options, images: [solidImage(width: 1600, height: 1067)])
+        XCTAssertEqual(result.width, 2160)
+        XCTAssertEqual(result.height, 2880)
+        XCTAssertEqual(result.geometry["block_h"], 1296, "色块高度跟着画布一起翻倍")
+
+        guard case .photo(_, let rect, _) = result.layers[1] else {
+            return XCTFail("第二层应该是照片")
+        }
+        XCTAssertEqual(rect, CGRect(x: 0, y: 1296, width: 2160, height: 1584))
+    }
+
+    func testScaleAppliesToEveryRatioAndExplicitCanvas() {
+        for ratio in LayoutOptions.Ratio.allCases where ratio != .auto {
+            var options = LayoutOptions()
+            options.ratio = ratio
+            options.canvasScale = .x2
+            let base = ratio.pixelSize!
+            let image = solidImage(width: 1200, height: 900)
+
+            let size = LayoutPlanner.canvasSize(options: options, photo: image)
+            XCTAssertEqual(size.width, base.width * 2, "\(ratio.rawValue) 宽度")
+            XCTAssertEqual(size.height, base.height * 2, "\(ratio.rawValue) 高度")
+        }
+
+        // 显式指定的画布也会被档位放大。
+        var options = LayoutOptions()
+        options.canvas = CGSize(width: 500, height: 700)
+        options.canvasScale = .x2
+        let size = LayoutPlanner.canvasSize(options: options, photo: solidImage(width: 800, height: 600))
+        XCTAssertEqual(size, CGSize(width: 1000, height: 1400))
+    }
+
+    func testAutoCanvasAlsoScales() {
+        var options = LayoutOptions.defaults(for: .insetPhoto)
+        options.canvasScale = .x2
+        let result = plan(.insetPhoto, options: options, images: [solidImage(width: 1600, height: 1067)])
+
+        // auto 本来是 1440×960，2x 之后是 2880×1920，留白也按比例走。
+        XCTAssertEqual(result.width, 2880)
+        XCTAssertEqual(result.height, 1920)
+        XCTAssertEqual(result.geometry["inset_px"], 187, "round(2880 × 0.065) = 187.2")
+    }
+
     // MARK: - 04 三段式
 
     func testThreeBandGeometry() {
@@ -392,11 +441,15 @@ final class LayoutTests: XCTestCase {
 
         // PNG 魔数
         XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        // IHDR 的颜色类型在偏移 25：2 = 真彩色（RGB，无 alpha），6 = 带 alpha。
+        // 成品全是实色，导出不该带 alpha 通道。
+        XCTAssertEqual(data[25], 2, "导出的 PNG 应该是无 alpha 的真彩色")
 
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
         XCTAssertEqual(decoded.width, 40)
         XCTAssertEqual(decoded.height, 24)
+        XCTAssertEqual(decoded.alphaInfo, .noneSkipLast)
     }
 
     // MARK: - 取色
