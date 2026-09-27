@@ -80,6 +80,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 瀑布流显示密度（紧凑 / 标准 / 大图）。
+    @Published var density: MasonryDensity {
+        didSet {
+            guard density != oldValue else { return }
+            persistence.galleryDensity = density.rawValue
+        }
+    }
+
     // MARK: - 内部
 
     let persistence: AppPersistence
@@ -100,6 +108,7 @@ final class AppState: ObservableObject {
         self.persistence = persistence
         self.showVideos = persistence.showVideos
         self.sortMode = SortMode(rawValue: persistence.sortMode) ?? .fileName
+        self.density = MasonryDensity(rawValue: persistence.galleryDensity) ?? .standard
         self.recentFolderName = persistence.recentFolderName
         self.recentFolderAvailable = persistence.resolvedRecentFolder() != nil
     }
@@ -479,5 +488,16 @@ final class AppState: ObservableObject {
     func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
+    }
+}
+
+/// 显示密度在界面上的名字（Core 层只保留度量，不掺 UI 文案）。
+extension MasonryDensity {
+    var title: String {
+        switch self {
+        case .compact: return "紧凑"
+        case .standard: return "标准"
+        case .large: return "大图"
+        }
     }
 }

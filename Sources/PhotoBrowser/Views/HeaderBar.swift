@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotoBrowserCore
 
 /// 顶部信息区：文件夹名 + 数量 + “•••”菜单。
 struct HeaderBar: View {
@@ -119,6 +120,13 @@ struct HeaderBar: View {
             .pickerStyle(.inline)
 
             Toggle("显示视频", isOn: $state.showVideos)
+
+            Picker("显示密度", selection: $state.density) {
+                ForEach(MasonryDensity.allCases) { density in
+                    Text(density.title).tag(density)
+                }
+            }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15))

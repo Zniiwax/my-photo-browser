@@ -88,4 +88,38 @@ final class MasonryLayoutTests: XCTestCase {
         XCTAssertEqual(layout.totalHeight, 0)
         XCTAssertEqual(layout.itemHeights.count, 0)
     }
+
+    /// 显示密度：同一窗口宽度下，密度越高列数越少、单张越大。
+    func testDensityChangesColumnCountAndPhotoWidth() {
+        let width: CGFloat = 1440
+
+        func columns(_ density: MasonryDensity) -> Int {
+            MasonryLayoutEngine.columnCount(
+                forWidth: width,
+                minColumnWidth: density.minColumnWidth,
+                spacing: density.spacing)
+        }
+        func photoWidth(_ density: MasonryDensity) -> CGFloat {
+            MasonryLayoutEngine.columnWidth(
+                forWidth: width,
+                columns: columns(density),
+                spacing: density.spacing)
+        }
+
+        // 1440pt 宽窗口：紧凑 5 列、标准 4 列、大图 3 列
+        XCTAssertEqual(columns(.compact), 5)
+        XCTAssertEqual(columns(.standard), 4)
+        XCTAssertEqual(columns(.large), 3)
+
+        // 单张照片越往后越大，且都大于各自的最小列宽
+        XCTAssertLessThan(photoWidth(.compact), photoWidth(.standard))
+        XCTAssertLessThan(photoWidth(.standard), photoWidth(.large))
+        for density in MasonryDensity.allCases {
+            XCTAssertGreaterThan(photoWidth(density), density.minColumnWidth)
+        }
+
+        // 间距也随密度变大
+        XCTAssertLessThan(MasonryDensity.compact.spacing, MasonryDensity.standard.spacing)
+        XCTAssertLessThan(MasonryDensity.standard.spacing, MasonryDensity.large.spacing)
+    }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import PhotoBrowserCore
 
 @main
 struct PhotoBrowserApp: App {
@@ -53,6 +54,14 @@ struct AppCommands: Commands {
                 set: { state.sortMode = $0 })) {
                 ForEach(AppState.SortMode.allCases) { mode in
                     Text(mode.title).tag(mode)
+                }
+            }
+
+            Picker("显示密度", selection: Binding(
+                get: { state.density },
+                set: { state.density = $0 })) {
+                ForEach(MasonryDensity.allCases) { density in
+                    Text(density.title).tag(density)
                 }
             }
         }

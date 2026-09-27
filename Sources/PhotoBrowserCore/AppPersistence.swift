@@ -19,6 +19,7 @@ public final class AppPersistence {
         static let sortMode = "sortMode"
         static let showViewerThumbnails = "showViewerThumbnails"
         static let showViewerInfo = "showViewerInfo"
+        static let galleryDensity = "galleryDensity"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -163,5 +164,11 @@ public final class AppPersistence {
             return defaults.bool(forKey: Key.showViewerInfo)
         }
         set { defaults.set(newValue, forKey: Key.showViewerInfo) }
+    }
+
+    /// 瀑布流显示密度（compact / standard / large）。
+    public var galleryDensity: String {
+        get { defaults.string(forKey: Key.galleryDensity) ?? MasonryDensity.standard.rawValue }
+        set { defaults.set(newValue, forKey: Key.galleryDensity) }
     }
 }

@@ -21,6 +21,33 @@ public struct MasonryLayout: Sendable, Equatable {
         itemHeights: [], columns: [[]], columnHeights: [0], totalHeight: 0)
 }
 
+/// 瀑布流的显示密度：只影响列宽与间距，不改变内容与顺序。
+public enum MasonryDensity: String, CaseIterable, Sendable, Identifiable {
+    case compact
+    case standard
+    case large
+
+    public var id: String { rawValue }
+
+    /// 最小列宽（实际列宽会按窗口宽度均分后略大一些）。
+    public var minColumnWidth: CGFloat {
+        switch self {
+        case .compact: return 240
+        case .standard: return 300
+        case .large: return 380
+        }
+    }
+
+    /// 图片间距。
+    public var spacing: CGFloat {
+        switch self {
+        case .compact: return 10
+        case .standard: return 14
+        case .large: return 18
+        }
+    }
+}
+
 /// 瀑布流布局引擎：优先放入当前最矮的一列，从而在保持内容顺序的前提下让各列高度接近。
 ///
 /// 这是纯函数实现，便于单元测试；UI 层按“每列一个 LazyVStack”的方式渲染，

@@ -137,7 +137,9 @@ struct GalleryView: View {
     private func makeLayout(width: CGFloat) -> MasonryLayout {
         MasonryLayoutEngine.layout(
             items: state.displayItems,
-            width: max(width, 320))
+            width: max(width, 320),
+            minColumnWidth: state.density.minColumnWidth,
+            spacing: state.density.spacing)
     }
 
     private func makeColumns(layout: MasonryLayout) -> [[GalleryCell]] {
