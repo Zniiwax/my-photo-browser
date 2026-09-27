@@ -13,6 +13,7 @@ struct ViewerView: View {
     @State private var wantsInfoPanel: Bool
     @State private var windowWidth: CGFloat = 0
     @State private var pointerState = ViewerPointerState()
+    @State private var isLayoutPickerPresented = false
 
     init(state: AppState, item: MediaItem) {
         self.state = state
@@ -153,36 +154,32 @@ struct ViewerView: View {
                 action: toggleInfoPanel)
 
             // 用当前这一张做版式图。要多张就回瀑布流先选好 —— 两条路径各管一件事。
-            Menu {
-                ForEach(LayoutKind.allCases) { kind in
-                    let shortfall = kind.inputRule.shortfall(count: 1)
-                    Button {
-                        state.openLayoutStudio(with: [item], kind: kind)
-                    } label: {
-                        Text(shortfall > 0
-                             ? "\(kind.title)　还需 \(shortfall) 张"
-                             : "\(kind.title)　\(kind.subtitle)")
-                    }
-                    .disabled(!kind.inputRule.canSelect(count: 1))
-                }
+            //
+            // 这里必须是普通 Button，不能是 Menu：Menu 走 .borderlessButton 样式时
+            // 不画 label 的背景，在这一排圆按钮里会没底座、而且和邻居不在一条线上。
+            //
+            // 图标选「四格」：rectangle.3.group 和左边的侧栏开关同属 macOS 的面板布局
+            // 图标家族，而且三个方块大小不一、互相错开，构图本身就不对称；
+            // photo.artframe 的内芯重心偏下，小尺寸下也不够端正。
+            Button {
+                isLayoutPickerPresented = true
             } label: {
-                // 用「四格」而不是「三个方块 / 相框里的照片」：
-                // 前者（rectangle.3.group）和左边的侧栏开关同属 macOS 的面板布局图标家族，
-                // 而且三个方块大小不一、互相错开，构图本身就不对称；
-                // 相框那个的内芯重心偏下，小尺寸下也不够端正。
-                // 四格是对称的，而且在几个邻居里区分得最开。
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(width: 26, height: 26)
                     .background(Color.white.opacity(0.06), in: Circle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.plain)
             // square.grid.2x2 的系统自带名称是「网格视图」，对读屏来说是错的语义。
             .accessibilityLabel("排版")
             .help("用这一张做版式图")
+            .popover(isPresented: $isLayoutPickerPresented, arrowEdge: .bottom) {
+                LayoutPickerList(availableCount: 1) { kind in
+                    isLayoutPickerPresented = false
+                    state.openLayoutStudio(with: [item], kind: kind)
+                }
+            }
 
             Button {
                 state.deleteFromContext()

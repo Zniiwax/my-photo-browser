@@ -5,6 +5,7 @@ import PhotoBrowserCore
 struct HeaderBar: View {
     @ObservedObject var state: AppState
     @State private var isHoveringTitle = false
+    @State private var isLayoutPickerPresented = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -61,29 +62,23 @@ struct HeaderBar: View {
 
     /// 常驻的排版入口。没选中照片时置灰 —— 用提示说明怎么开始选。
     private var layoutMenu: some View {
-        Menu {
-            ForEach(LayoutKind.allCases) { kind in
-                let shortfall = kind.inputRule.shortfall(count: state.selectionCount)
-                Button {
-                    state.openLayoutStudio(kind: kind)
-                } label: {
-                    Text(shortfall > 0
-                         ? "\(kind.title)　还需 \(shortfall) 张"
-                         : "\(kind.title)　\(kind.subtitle)")
-                }
-                .disabled(!kind.inputRule.canSelect(count: state.selectionCount))
-            }
+        Button {
+            isLayoutPickerPresented = true
         } label: {
             Label("排版", systemImage: "square.grid.2x2")
                 .font(.system(size: 12))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
         .disabled(!state.hasSelection)
         .help(state.hasSelection
               ? "把选中的 \(state.selectionCount) 张排成一张版式图"
               : "先勾选照片：鼠标移到缩略图左上角会出现选择圈，也可以按住 ⌘ 点击多选")
+        .popover(isPresented: $isLayoutPickerPresented, arrowEdge: .bottom) {
+            LayoutPickerList(availableCount: state.selectionCount) { kind in
+                isLayoutPickerPresented = false
+                state.openLayoutStudio(kind: kind)
+            }
+        }
     }
 
     /// 标题区：App 名或当前文件夹名 + 数量副标题。
