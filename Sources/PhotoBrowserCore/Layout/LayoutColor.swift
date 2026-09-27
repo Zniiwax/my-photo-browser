@@ -48,4 +48,17 @@ public struct LayoutColor: Sendable, Equatable {
     public static let gradientTop = LayoutColor(red: 0x0E, green: 0x0E, blue: 0x0E)
     /// 散落拼贴渐变底的下端（Python 版 `--bg-bottom` 默认 `#B8B8B8`）。
     public static let gradientBottom = LayoutColor(red: 0xB8, green: 0xB8, blue: 0xB8)
+
+    /// 按 HSV 微调：两个倍数都是 1.0 时原样返回。
+    /// 用来从主色派生一组同族色（更亮 / 更暗 / 更浓 / 更淡）。
+    public func adjusted(saturate: CGFloat = 1, valueScale: CGFloat = 1) -> LayoutColor {
+        let (red, green, blue) = BlockColorSampler.adjust(
+            (Double(self.red) / 255, Double(self.green) / 255, Double(self.blue) / 255),
+            saturate: Double(saturate),
+            valueScale: Double(valueScale))
+        return LayoutColor(
+            red: Int((red * 255).rounded(.toNearestOrEven)),
+            green: Int((green * 255).rounded(.toNearestOrEven)),
+            blue: Int((blue * 255).rounded(.toNearestOrEven)))
+    }
 }

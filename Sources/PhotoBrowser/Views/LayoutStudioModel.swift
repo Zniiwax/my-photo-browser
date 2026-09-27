@@ -24,8 +24,14 @@ final class LayoutStudioModel: ObservableObject {
     @Published var status: String?
     /// 最近一次导出的成品（批量导出时是全部）。
     @Published private(set) var lastExportURLs: [URL] = []
+    /// 自动取色的结果（整张照片、不带区域）。用来生成同族色。
+    @Published private(set) var autoColor: LayoutColor?
+    /// 是否处于「在预览上点一下取色」的模式。
+    @Published private(set) var isPickingColor = false
 
     private var sourceCache: [String: CGImage] = [:]
+    /// 最近一次真正出图的素材（1:1 排版里可能有几张因为读不出来被跳过）。
+    private var renderedMaterials: [MediaItem] = []
     private var renderTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
     private var generation = 0
@@ -50,8 +56,9 @@ final class LayoutStudioModel: ObservableObject {
         kind.inputRule.canSelect(count: materials.count)
     }
 
-    /// 这次会出几张成品。
-    var outputCount: Int { rule.perInput ? materials.count : 1 }
+    /// 这次会出几张成品。读不出来的素材会被跳过，所以以实际渲染结果为准 ——
+    /// 否则按钮上写着「导出 34 张」，实际只写出 32 个文件。
+    var outputCount: Int { outputs.count }
 
     var currentPlan: LayoutPlan? {
         plans.indices.contains(previewIndex) ? plans[previewIndex] : nil
@@ -89,8 +96,19 @@ final class LayoutStudioModel: ObservableObject {
 
     func select(_ kind: LayoutKind) {
         guard kind != self.kind else { return }
+
+        // 01 / 02 / 04 的色块语义相同（一块取自照片的色），切过去时保留用户设的颜色，
+        // 否则「刚调好的色怎么没了」。
+        let carriedColor = options.fixedColor
+        let carriedRegion = options.sampleRegion
+
         self.kind = kind
         self.options = LayoutOptions.defaults(for: kind)
+        if kind.usesSampledColor {
+            self.options.fixedColor = carriedColor
+            self.options.sampleRegion = carriedRegion
+        }
+        isPickingColor = false
         previewIndex = 0
         render()
     }
@@ -165,6 +183,95 @@ final class LayoutStudioModel: ObservableObject {
 
     // MARK: - 渲染
 
+    // MARK: 颜色
+
+    /// 当前排版的色块叫什么；没有取色块的排版返回 nil。
+    var colorRoleTitle: String? {
+        switch kind {
+        case .colorBlockSingle: return "色块颜色"
+        case .insetPhoto: return "底色"
+        case .threeBand: return "色带颜色"
+        case .scatterCollage, .filmstrip: return nil
+        }
+    }
+
+    /// 当前成品实际用的颜色（取色结果也在里面）。
+    var currentColor: LayoutColor? {
+        guard let plan = currentPlan else { return nil }
+        for key in ["block_color", "bg_color", "band_color"] {
+            if let color = plan.colors[key] { return color }
+        }
+        return nil
+    }
+
+    /// 这一行右侧的状态说明。
+    var colorStateLabel: String {
+        if options.fixedColor != nil { return "已指定" }
+        if options.sampleRegion != nil { return "取色点" }
+        return "自动"
+    }
+
+    var isColorCustomized: Bool {
+        options.fixedColor != nil || options.sampleRegion != nil
+    }
+
+    func useAutomaticColor() {
+        options.fixedColor = nil
+        options.sampleRegion = nil
+        isPickingColor = false
+        render()
+    }
+
+    func setFixedColor(_ color: LayoutColor) {
+        options.fixedColor = color
+        options.sampleRegion = nil
+        isPickingColor = false
+        render()
+    }
+
+    func beginPickingColor() {
+        isPickingColor = true
+        status = nil
+    }
+
+    func cancelPickingColor() {
+        isPickingColor = false
+    }
+
+    func notePickMissed() {
+        status = "点在照片上才能取色。"
+    }
+
+    /// 在预览上点了一下：换算成「从源图的哪一块取色」。
+    func pickColor(atCanvasPoint point: CGPoint) {
+        guard isPickingColor, let plan = currentPlan else { return }
+        guard let region = plan.colorSampleRegion(
+            atCanvasPoint: point,
+            sourceSizes: sourceSizes(forPlanAt: previewIndex)) else {
+            notePickMissed()
+            return
+        }
+        // 取色仍然是「自动取色」，只是把区域缩到点击点附近的一小块 ——
+        // 这样点在有细节的地方也不会被单个像素的噪点带偏。
+        options.fixedColor = nil
+        options.sampleRegion = region
+        isPickingColor = false
+        render()
+    }
+
+    /// 当前这一份成品的源图尺寸，顺序与 plan 里的 `source.index` 对齐。
+    private func sourceSizes(forPlanAt index: Int) -> [CGSize] {
+        let items = kind.inputRule.perInput
+            ? (renderedMaterials.indices.contains(index) ? [renderedMaterials[index]] : [])
+            : renderedMaterials
+        return items.map { item in
+            guard let image = sourceCache[item.id] else { return .zero }
+            return CGSize(width: image.width, height: image.height)
+        }
+    }
+
+    // MARK: 渲染
+
     /// 拖滑块时用：等手停下来再算，避免每一帧都重渲染。
     func scheduleRender(delay: Duration = .milliseconds(120)) {
         debounceTask?.cancel()
@@ -200,21 +307,36 @@ final class LayoutStudioModel: ObservableObject {
 
         renderTask = Task { [weak self] in
             guard let self else { return }
-            let sources = await self.loadSources(for: items)
+            let loaded = await self.loadSources(for: items)
             guard !Task.isCancelled else { return }
-            // 少读了任何一张都不行：素材顺序是有语义的（第 1 张是底图 / 大图），
-            // 悄悄丢掉一张会让后面所有角色错位。
-            guard sources.count == items.count else {
+
+            // N:1 排版里素材顺序是有语义的（第 1 张是底图 / 大图），少一张会让后面
+            // 所有角色错位，只能停下让人先去删掉读不出来的那张。
+            let perInput = kind.inputRule.perInput
+            if loaded.count != items.count && !perInput {
                 self.isRendering = false
                 self.isPreparing = false
                 self.outputs = []
                 self.plans = []
-                self.status = "有 \(items.count - sources.count) 张读不出来，先从素材里移除它们。"
+                self.status = "有 \(items.count - loaded.count) 张读不出来，先从素材里移除它们。"
                 return
             }
 
+            let sources = loaded.map(\.image)
+            guard !sources.isEmpty else {
+                self.isRendering = false
+                self.isPreparing = false
+                self.outputs = []
+                self.plans = []
+                self.status = "这些照片都读不出来。"
+                return
+            }
+            self.renderedMaterials = loaded.map(\.item)
+
             let batch = ImageBatch(images: sources)
-            let result = await Task.detached(priority: .userInitiated) { () -> ([CGImage], [LayoutPlan]) in
+            let wantsColor = kind.usesSampledColor
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> ([CGImage], [LayoutPlan], LayoutColor?) in
                 let plans = Self.makePlans(kind: kind, options: options, sources: batch.images)
                 var images: [CGImage] = []
                 for plan in plans {
@@ -222,7 +344,9 @@ final class LayoutStudioModel: ObservableObject {
                         images.append(image)
                     }
                 }
-                return (images, plans)
+                // 同族色一律以「整张照片的自动取色」为基准，跟当前用的是哪一档无关。
+                let auto = wantsColor ? BlockColorSampler.sample(batch.images[0]) : nil
+                return (images, plans, auto)
             }.value
 
             guard !Task.isCancelled, self.generation == current else { return }
@@ -230,6 +354,11 @@ final class LayoutStudioModel: ObservableObject {
             self.isPreparing = false
             self.outputs = result.0
             self.plans = Array(result.1.prefix(result.0.count))
+            self.autoColor = result.2
+            // 1:1 排版里读不出来的素材会被跳过，说一声。
+            if loaded.count < items.count {
+                self.status = "有 \(items.count - loaded.count) 张读不出来，这次跳过了。"
+            }
             if self.previewIndex >= self.outputs.count { self.previewIndex = 0 }
         }
     }
@@ -248,7 +377,7 @@ final class LayoutStudioModel: ObservableObject {
         return LayoutPlanner.plan(kind: kind, options: options, sources: sources).map { [$0] } ?? []
     }
 
-    private func loadSources(for items: [MediaItem]) async -> [CGImage] {
+    private func loadSources(for items: [MediaItem]) async -> [(item: MediaItem, image: CGImage)] {
         var loaded = [CGImage?](repeating: nil, count: items.count)
         await withTaskGroup(of: (Int, CGImage?).self) { group in
             for (index, item) in items.enumerated() {
@@ -267,7 +396,10 @@ final class LayoutStudioModel: ObservableObject {
                 }
             }
         }
-        return loaded.compactMap { $0 }
+        return zip(items, loaded).compactMap { item, image in
+            guard let image else { return nil }
+            return (item, image)
+        }
     }
 
     // MARK: - 导出

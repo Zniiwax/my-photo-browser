@@ -46,6 +46,15 @@ public struct LayoutInputRule: Sendable, Equatable {
 
 extension LayoutKind {
 
+    /// 这个排版有没有一块「取自照片的色」（色块 / 底色 / 色带）。
+    /// 03 的背景是压暗的照片、05 的条缝是固定的深色，都不属于这一类。
+    public var usesSampledColor: Bool {
+        switch self {
+        case .colorBlockSingle, .insetPhoto, .threeBand: return true
+        case .scatterCollage, .filmstrip: return false
+        }
+    }
+
     /// 引擎本身的底线。各排版都有兜底方案（从同一张里截几块 / 循环复用），
     /// 所以只要有一张就能出图 —— CLI 自检和 skill 走的就是这条路，
     /// 界面不提供这种结果。

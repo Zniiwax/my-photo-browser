@@ -74,6 +74,8 @@ public enum LayoutPlanner {
             sampledColors: sampled ? ["block_color"] : [],
             geometry: ["split": Double(options.split), "block_h": Double(blockHeight)],
             sourceIndices: [0],
+            // 第 2 层就是照片（第 1 层是色块）。
+            colorSourceLayerIndex: 1,
             notes: notes)
     }
 
@@ -126,6 +128,8 @@ public enum LayoutPlanner {
                 "box_h": Double(boxHeight)
             ],
             sourceIndices: [0],
+            // 第 2 层是内缩的照片（第 1 层是底色）。
+            colorSourceLayerIndex: 1,
             notes: noteKinds)
     }
 
@@ -287,6 +291,8 @@ public enum LayoutPlanner {
                 "cell_w": Double(cellWidth)
             ],
             sourceIndices: [0] + strip.prefix(3).map(\.index),
+            // 取色用的是下面那张大图，也就是最后一层。
+            colorSourceLayerIndex: layers.count - 1,
             notes: noteKinds)
     }
 

@@ -47,6 +47,9 @@ public struct LayoutPlan: Sendable, Equatable {
     public let tileRects: [CGRect]
     /// 实际用到第几张输入照片（含兜底时产生的副本）。
     public let sourceIndices: [Int]
+    /// 取色用的是哪一层（色块 / 底色 / 色带对应的那张照片）。
+    /// 「在预览上点一下取色」要靠它把点击位置换回源图坐标。
+    public let colorSourceLayerIndex: Int?
     public let notes: [LayoutNoteKind]
 
     public init(
@@ -58,6 +61,7 @@ public struct LayoutPlan: Sendable, Equatable {
         geometry: [String: Double] = [:],
         tileRects: [CGRect] = [],
         sourceIndices: [Int] = [],
+        colorSourceLayerIndex: Int? = nil,
         notes: [LayoutNoteKind] = []
     ) {
         self.kind = kind
@@ -68,11 +72,42 @@ public struct LayoutPlan: Sendable, Equatable {
         self.geometry = geometry
         self.tileRects = tileRects
         self.sourceIndices = sourceIndices
+        self.colorSourceLayerIndex = colorSourceLayerIndex
         self.notes = notes
     }
 
     public var width: Int { Int(canvasSize.width.rounded()) }
     public var height: Int { Int(canvasSize.height.rounded()) }
+
+    /// 把画布上的一个点换算成「该从源图的哪一块取色」。
+    ///
+    /// 返回的是相对源图的坐标（0–1），以点击点为中心、边长为 `size` 的方块。
+    /// 用一小块而不是单个像素：点在有细节或噪点的地方更稳。
+    /// 点没落在用于取色的那张照片上时返回 nil。
+    public func colorSampleRegion(
+        atCanvasPoint point: CGPoint,
+        sourceSizes: [CGSize],
+        size: CGFloat = 0.08
+    ) -> CGRect? {
+        guard let index = colorSourceLayerIndex,
+              layers.indices.contains(index),
+              case let .photo(source, rect, focus) = layers[index],
+              sourceSizes.indices.contains(source.index) else { return nil }
+
+        guard let relative = CoverCrop.sourcePoint(
+            forCanvasPoint: point,
+            sourceSize: sourceSizes[source.index],
+            in: rect,
+            focus: focus) else { return nil }
+
+        let side = min(max(size, 0.01), 1)
+        let half = side / 2
+        return CGRect(
+            x: min(max(relative.x - half, 0), 1 - side),
+            y: min(max(relative.y - half, 0), 1 - side),
+            width: side,
+            height: side)
+    }
 }
 
 /// 渲染结果。

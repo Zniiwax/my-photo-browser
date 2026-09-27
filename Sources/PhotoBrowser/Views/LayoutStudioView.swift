@@ -9,6 +9,7 @@ struct LayoutStudioView: View {
     @ObservedObject var state: AppState
     @StateObject private var model: LayoutStudioModel
     @State private var isPickerPresented = false
+    @State private var isColorPopoverPresented = false
     @Environment(\.dismiss) private var dismiss
 
     init(state: AppState, request: LayoutStudioRequest) {
@@ -224,6 +225,9 @@ struct LayoutStudioView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if model.isPickingColor { pickingLayer }
+            }
 
             if model.outputs.count > 1 {
                 Divider()
@@ -426,6 +430,9 @@ struct LayoutStudioView: View {
 
     @ViewBuilder
     private var kindOptions: some View {
+        if let role = model.colorRoleTitle {
+            colorRow(role)
+        }
         switch model.kind {
         case .colorBlockSingle:
             slider("色块占比", value: $model.options.split, range: 0.2...0.7, format: percent)
@@ -449,6 +456,185 @@ struct LayoutStudioView: View {
     private func percent(_ value: Double) -> String {
         String(format: "%.0f%%", value * 100)
     }
+
+    // MARK: - 颜色
+
+    private func colorRow(_ role: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(role).font(.system(size: 11))
+                Spacer(minLength: 0)
+                Button {
+                    isColorPopoverPresented = true
+                } label: {
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill((model.currentColor ?? .black).swiftUIColor)
+                            .frame(width: 15, height: 15)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.2)))
+                        Text(model.currentColor?.hex ?? "—")
+                            .font(.system(size: 10))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Text(model.colorStateLabel)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("改这一块的颜色")
+                .popover(isPresented: $isColorPopoverPresented, arrowEdge: .bottom) {
+                    colorPopover
+                }
+            }
+        }
+    }
+
+    private var colorPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                model.useAutomaticColor()
+                isColorPopoverPresented = false
+            } label: {
+                pickerRow(
+                    icon: "wand.and.stars",
+                    title: "自动（从照片取色）",
+                    selected: !model.isColorCustomized)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.beginPickingColor()
+                isColorPopoverPresented = false
+            } label: {
+                pickerRow(
+                    icon: "eyedropper",
+                    title: "从照片上取色…",
+                    selected: model.options.sampleRegion != nil)
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+
+            Text("同族色")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(Array((model.autoColor?.familyVariants ?? []).enumerated()), id: \.offset) { _, color in
+                    let isCurrent = model.options.fixedColor == color
+                    Button {
+                        model.setFixedColor(color)
+                        isColorPopoverPresented = false
+                    } label: {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(color.swiftUIColor)
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(
+                                        isCurrent ? Color.accentColor : Color.primary.opacity(0.15),
+                                        lineWidth: isCurrent ? 2 : 0.5))
+                    }
+                    .buttonStyle(.plain)
+                    .help(color.hex)
+                }
+            }
+
+            Divider()
+
+            ColorPicker(
+                "自定义…",
+                selection: Binding(
+                    get: { (model.options.fixedColor ?? model.currentColor ?? .black).swiftUIColor },
+                    set: { model.setFixedColor(LayoutColor($0)) }),
+                supportsOpacity: false)
+                .font(.system(size: 11))
+        }
+        .padding(12)
+        .frame(width: 236)
+    }
+
+    private func pickerRow(icon: String, title: String, selected: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+                .frame(width: 14)
+            Text(title).font(.system(size: 11))
+            Spacer(minLength: 0)
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - 在预览上取色
+
+    private var pickingLayer: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { value in
+                        guard let canvas = model.currentPlan?.canvasSize,
+                              let point = canvasPoint(
+                                from: value.location,
+                                canvas: canvas,
+                                viewport: proxy.size) else {
+                            model.notePickMissed()
+                            return
+                        }
+                        model.pickColor(atCanvasPoint: point)
+                    })
+
+                VStack(spacing: 8) {
+                    Text("在照片上点一下取色")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.top, 8)
+
+                    Button("取消") { model.cancelPickingColor() }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
+                }
+            }
+        }
+    }
+
+    /// 预览上的点 → 画布像素坐标。
+    /// 预览是按 fit 缩放显示的，还要扣掉显示图片时留的 20pt 内边距。
+    private func canvasPoint(from location: CGPoint, canvas: CGSize, viewport: CGSize) -> CGPoint? {
+        let padding: CGFloat = 20
+        guard canvas.width > 1, canvas.height > 1 else { return nil }
+        let available = CGSize(
+            width: max(1, viewport.width - padding * 2),
+            height: max(1, viewport.height - padding * 2))
+        let scale = min(available.width / canvas.width, available.height / canvas.height)
+        guard scale > 0 else { return nil }
+
+        let displayed = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+        let origin = CGPoint(
+            x: (viewport.width - displayed.width) / 2,
+            y: (viewport.height - displayed.height) / 2)
+        let point = CGPoint(
+            x: (location.x - origin.x) / scale,
+            y: (location.y - origin.y) / scale)
+        guard point.x >= 0, point.y >= 0,
+              point.x <= canvas.width, point.y <= canvas.height else { return nil }
+        return point
+    }
+
+    // MARK: - 通用控件
 
     private func section<Content: View>(
         _ title: String,

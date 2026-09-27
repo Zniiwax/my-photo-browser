@@ -500,6 +500,116 @@ final class LayoutTests: XCTestCase {
 
     // MARK: - 取色
 
+    func testCoverPlacementMatchesTheRendererMath() {
+        // 1600×1067 铺进 1080×792：靠高度撑满，左右各裁掉 54。
+        let placement = CoverCrop.placement(
+            sourceSize: CGSize(width: 1600, height: 1067),
+            in: CGRect(x: 0, y: 648, width: 1080, height: 792),
+            focus: CGPoint(x: 0.5, y: 0.5))
+        let unwrapped = try? XCTUnwrap(placement)
+        XCTAssertEqual(unwrapped?.scale ?? 0, 792.0 / 1067.0, accuracy: 1e-9)
+        XCTAssertEqual(unwrapped?.drawRect ?? .zero, CGRect(x: -54, y: 648, width: 1188, height: 792))
+    }
+
+    func testCoverSourcePointRoundTripsThroughTheMiddle() {
+        let rect = CGRect(x: 0, y: 648, width: 1080, height: 792)
+        let source = CGSize(width: 1600, height: 1067)
+        let point = CoverCrop.sourcePoint(
+            forCanvasPoint: CGPoint(x: 540, y: 648 + 396),
+            sourceSize: source,
+            in: rect,
+            focus: CGPoint(x: 0.5, y: 0.5))
+        XCTAssertEqual(point?.x ?? -1, 0.5, accuracy: 0.002)
+        XCTAssertEqual(point?.y ?? -1, 0.5, accuracy: 0.002)
+    }
+
+    func testCoverSourcePointRejectsPointsOutsideTheRect() {
+        XCTAssertNil(CoverCrop.sourcePoint(
+            forCanvasPoint: CGPoint(x: 540, y: 100),   // 落在上面的色块里
+            sourceSize: CGSize(width: 1600, height: 1067),
+            in: CGRect(x: 0, y: 648, width: 1080, height: 792),
+            focus: CGPoint(x: 0.5, y: 0.5)))
+    }
+
+    func testColorSampleRegionFromACanvasPoint() {
+        let options = LayoutOptions.defaults(for: .colorBlockSingle)
+        let result = plan(.colorBlockSingle, options: options, images: [solidImage(width: 1600, height: 1067)])
+
+        // 点在照片正中 → 取色区域以 (0.5, 0.5) 为中心
+        let middle = result.colorSampleRegion(
+            atCanvasPoint: CGPoint(x: 540, y: 648 + 396),
+            sourceSizes: [CGSize(width: 1600, height: 1067)])
+        XCTAssertEqual(middle?.midX ?? -1, 0.5, accuracy: 0.005)
+        XCTAssertEqual(middle?.midY ?? -1, 0.5, accuracy: 0.005)
+        XCTAssertEqual(middle?.width ?? 0, 0.08, accuracy: 1e-9)
+
+        // 点在左上角的色块里 → 不是照片，取不了
+        XCTAssertNil(result.colorSampleRegion(
+            atCanvasPoint: CGPoint(x: 540, y: 100),
+            sourceSizes: [CGSize(width: 1600, height: 1067)]))
+
+        // 没有可取样图层的排版（胶片条的条缝是固定色）也没有取色层
+        let strip = plan(
+            .filmstrip,
+            options: LayoutOptions.defaults(for: .filmstrip),
+            images: (0..<3).map { _ in solidImage(width: 800, height: 600) })
+        XCTAssertNil(strip.colorSourceLayerIndex)
+    }
+
+    func testColorSampleRegionClampsAtTheEdges() {
+        // 用内缩单图：auto 画布 = 1440×1440，正方形素材不会产生裁切，
+        // 所以可见边缘正好对应源图边缘，能验到夹取。
+        let result = plan(
+            .insetPhoto,
+            options: LayoutOptions.defaults(for: .insetPhoto),
+            images: [solidImage(width: 1000, height: 1000)])
+        let sizes = [CGSize(width: 1000, height: 1000)]
+        let box = result.layers[1]
+        guard case .photo(_, let rect, _) = box else {
+            return XCTFail("第二层应该是照片")
+        }
+        XCTAssertEqual(rect, CGRect(x: 94, y: 94, width: 1252, height: 1252))
+
+        // 贴着照片左上角点：区域被推回源图内，不会越界
+        let corner = result.colorSampleRegion(
+            atCanvasPoint: CGPoint(x: rect.minX + 0.5, y: rect.minY + 0.5),
+            sourceSizes: sizes)
+        XCTAssertEqual(corner?.minX ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(corner?.minY ?? -1, 0, accuracy: 1e-9)
+
+        // 右下角同理
+        let far = result.colorSampleRegion(
+            atCanvasPoint: CGPoint(x: rect.maxX - 0.5, y: rect.maxY - 0.5),
+            sourceSizes: sizes)
+        XCTAssertEqual(far?.maxX ?? -1, 1, accuracy: 1e-9)
+        XCTAssertEqual(far?.maxY ?? -1, 1, accuracy: 1e-9)
+    }
+
+    func testSampledColorFlagPerLayout() {
+        XCTAssertTrue(LayoutKind.colorBlockSingle.usesSampledColor)
+        XCTAssertTrue(LayoutKind.insetPhoto.usesSampledColor)
+        XCTAssertTrue(LayoutKind.threeBand.usesSampledColor)
+        XCTAssertFalse(LayoutKind.scatterCollage.usesSampledColor)
+        XCTAssertFalse(LayoutKind.filmstrip.usesSampledColor)
+    }
+
+    func testAdjustedColorKeepsHueButChangesValue() {
+        let base = LayoutColor(red: 187, green: 79, blue: 158)
+        let lighter = base.adjusted(valueScale: 1.35)
+        let darker = base.adjusted(valueScale: 0.7)
+
+        // 变亮 / 变暗不该改色相：红减蓝的符号应该保持
+        XCTAssertGreaterThan(lighter.red, base.red)
+        XCTAssertLessThan(darker.red, base.red)
+        XCTAssertGreaterThan(lighter.red, lighter.blue)
+        XCTAssertGreaterThan(darker.red, darker.blue)
+
+        // 去饱和后三通道接近
+        let gray = base.adjusted(saturate: 0)
+        XCTAssertLessThanOrEqual(abs(gray.red - gray.green), 2)
+        XCTAssertLessThanOrEqual(abs(gray.green - gray.blue), 2)
+    }
+
     func testSamplerReturnsSolidColor() {
         let color = BlockColorSampler.sample(solidImage(width: 400, height: 300, color: LayoutColor(red: 200, green: 100, blue: 50)))
         XCTAssertEqual(color, LayoutColor(red: 200, green: 100, blue: 50))

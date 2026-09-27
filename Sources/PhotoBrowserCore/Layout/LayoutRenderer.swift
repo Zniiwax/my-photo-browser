@@ -96,27 +96,17 @@ public enum LayoutRenderer {
 
     /// 等比放大到铺满 `rect`，再按 `focus` 取裁切位置（0.5 = 居中）。
     static func drawCover(_ image: CGImage, in rect: CGRect, focus: CGPoint, context: CGContext) {
-        let sourceWidth = CGFloat(image.width)
-        let sourceHeight = CGFloat(image.height)
-        guard sourceWidth >= 1, sourceHeight >= 1,
-              rect.width >= 1, rect.height >= 1 else { return }
-
-        let scale = max(rect.width / sourceWidth, rect.height / sourceHeight)
-        let drawWidth = max(rect.width, (sourceWidth * scale).rounded(.toNearestOrEven))
-        let drawHeight = max(rect.height, (sourceHeight * scale).rounded(.toNearestOrEven))
-        let left = ((drawWidth - rect.width) * focus.x).rounded(.toNearestOrEven)
-        let top = ((drawHeight - rect.height) * focus.y).rounded(.toNearestOrEven)
+        guard let placement = CoverCrop.placement(
+            sourceSize: CGSize(width: image.width, height: image.height),
+            in: rect,
+            focus: focus) else { return }
 
         context.saveGState()
         context.clip(to: rect)
         context.interpolationQuality = .high
         BlockColorSampler.drawUpright(
             image,
-            in: CGRect(
-                x: rect.minX - left,
-                y: rect.minY - top,
-                width: drawWidth,
-                height: drawHeight),
+            in: placement.drawRect,
             context: context)
         context.restoreGState()
     }
