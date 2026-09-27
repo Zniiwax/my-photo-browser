@@ -166,7 +166,9 @@ struct ViewerView: View {
                     .disabled(!kind.inputRule.canSelect(count: 1))
                 }
             } label: {
-                Image(systemName: "rectangle.3.group")
+                // 用「相框里的照片」而不是「三个方块」：后者和左边的侧栏开关同属
+                // macOS 的面板布局图标家族，在查看器里会被读成「切换面板」。
+                Image(systemName: "photo.artframe")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(width: 26, height: 26)
