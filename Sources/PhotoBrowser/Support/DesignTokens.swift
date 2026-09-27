@@ -62,12 +62,15 @@ enum DS {
     /// 浅色层（窗口、面板）上的表面与状态。
     /// 全部基于系统语义色，深浅模式自动跟随。
     enum Surface {
-        /// 面板底：比窗口底略抬一点。
-        static let panel = Color.primary.opacity(0.025)
+        /// 主内容区：照片墙、预览。整个界面最亮（浅色）/ 最深（深色）的一层。
+        static let canvas = Color(nsColor: .windowBackgroundColor)
+        /// 面板：侧栏、参数列。比内容区低一层，靠发丝边和内容分开。
+        /// 之前是 0.025，几乎看不出来 —— 界面糊成一整块就出在这个值上。
+        static let panel = Color.primary.opacity(0.045)
         /// 卡片与控件底。
-        static let card = Color.primary.opacity(0.05)
+        static let card = Color.primary.opacity(0.07)
         /// 悬停。
-        static let hover = Color.primary.opacity(0.08)
+        static let hover = Color.primary.opacity(0.10)
         /// 选中。
         static let selected = Color.accentColor.opacity(0.12)
         /// 发丝边框。所有 0.5 与 1pt 的分隔线都用它。

@@ -196,7 +196,7 @@ struct LayoutStudioView: View {
     private var previewPane: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(nsColor: .windowBackgroundColor).opacity(0.6)
+                DS.Surface.canvas
 
                 if let preview = model.preview {
                     Image(decorative: preview, scale: 1)
@@ -376,7 +376,7 @@ struct LayoutStudioView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(DS.Space.l)
         }
         .background(DS.Surface.panel)
     }
