@@ -16,6 +16,8 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var fitScale: CGFloat = 1
     @Published private(set) var itemID: String = ""
     @Published private(set) var isVideo = false
+    /// 当前这张的完整信息（EXIF / 视频属性），按需读取。
+    @Published private(set) var details: MediaDetails?
     @Published var zoom: CGFloat = 1
     @Published var offset: CGSize = .zero
     @Published var showControls = true
@@ -24,6 +26,8 @@ final class ViewerModel: ObservableObject {
     private var viewportSize: CGSize = .zero
     private var loadTask: Task<Void, Never>?
     private var controlsTask: Task<Void, Never>?
+    private var detailsTask: Task<Void, Never>?
+    private var detailsCache: [String: MediaDetails] = [:]
 
     // MARK: - 生命周期
 
@@ -34,6 +38,7 @@ final class ViewerModel: ObservableObject {
         offset = .zero
         revealControls()
         stopVideo()
+        loadDetails(for: item)
 
         if isVideo {
             image = nil
@@ -69,6 +74,28 @@ final class ViewerModel: ObservableObject {
                 self.image = nil
                 self.loadFailed = true
             }
+        }
+    }
+
+    // MARK: - 元数据（按需读取 + 最近若干张缓存）
+
+    private func loadDetails(for item: MediaItem) {
+        if let cached = detailsCache[item.id] {
+            details = cached
+            return
+        }
+        details = nil
+        detailsTask?.cancel()
+        detailsTask = Task { [weak self] in
+            let loaded = await MediaMetadataReader.loadDetails(
+                url: item.url,
+                kind: item.kind,
+                fileSize: item.fileSize,
+                fileDate: item.fileDate)
+            guard let self, !Task.isCancelled, self.itemID == item.id else { return }
+            if self.detailsCache.count >= 40 { self.detailsCache.removeAll() }
+            self.detailsCache[item.id] = loaded
+            self.details = loaded
         }
     }
 

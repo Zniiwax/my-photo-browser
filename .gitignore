@@ -13,6 +13,9 @@ Resources/AppIcon-1024.png
 Resources/AppIcon-classic-1024.png
 Resources/AppIcon-classic.icns
 
+# 测试用照片样本（由 Scripts/GenerateFixtures.swift 生成，不入库）
+Fixtures/
+
 # macOS
 .DS_Store
 ._*

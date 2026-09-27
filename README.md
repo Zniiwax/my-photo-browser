@@ -22,9 +22,12 @@ open -a "$PWD/Dist/PhotoBrowser.app" --args /path/to/photos
 
 ```bash
 swift test                      # 核心逻辑：扫描 / 元数据 / 瀑布流 / 持久化
-swift Scripts/GenerateFixtures.swift /tmp/PhotoBrowserFixtures   # 生成验证用照片文件夹
-swift run PhotoBrowser --selftest /tmp/PhotoBrowserFixtures      # 无界面跑通扫描→元数据→缩略图→布局
+swift Scripts/GenerateFixtures.swift            # 生成验证用照片文件夹（默认到项目的 Fixtures/）
+swift run PhotoBrowser --selftest Fixtures      # 无界面跑通扫描→元数据→缩略图→布局
 ```
+
+> 测试样本默认生成在项目的 `Fixtures/`（已加入 `.gitignore`，不会提交）。
+> 也可以指定别的位置：`swift Scripts/GenerateFixtures.swift ~/Desktop/PhotoBrowserFixtures`
 
 ### 诊断开关（可选）
 
@@ -43,6 +46,23 @@ swift run PhotoBrowser --selftest /tmp/PhotoBrowserFixtures      # 无界面跑�
 - 视频：AVKit 原生播放控件（播放/暂停、进度、时间、音量、全屏、画中画），空格切换播放。
 - 持久化：最近文件夹、最后查看的照片、瀑布流滚动位置、窗口尺寸位置、排序与显示偏好。
 - 浅色 / 深色模式（全部使用系统语义颜色与材质）。
+
+## 查看器（沉浸式浏览）
+
+打开大图后是三栏结构：**左侧纵向缩略图列表 · 中间大图 · 右侧信息栏**。
+
+- 左侧缩略图按当前顺序排列，当前项高亮，点一下即可切换，←/→ 浏览时自动跟随滚动。
+- 右侧信息栏显示文件与拍摄信息（读不到的行自动省略）：
+  - 顶部一行曝光摘要：`SONY ILCE-7M4 · FE 24-70mm F2.8 GM II · 24 mm（等效 36 mm） · f/2.8 · 1/500 s · ISO 125`
+  - 文件：名称 / 格式 / 大小 / 尺寸 / 比例 / 拍摄时间
+  - 相机：机型 / 镜头
+  - 曝光：焦距（含等效） / 光圈 / 快门 / ISO / 曝光补偿 / 测光 / 白平衡 / 闪光灯
+  - 位置：经纬度 / 海拔（有 GPS 才显示）
+  - 视频：时长 / 帧率 / 编码 / 音轨
+- 两个面板都可以一键收起：顶部按钮或 `I`（信息）/ `T`（缩略图），选择会被记住；
+  窗口变窄时也会自动收起，优先保证大图面积。
+- EXIF 是**按需读取**的：只在打开某一张时读取，并缓存最近若干张，
+  不会为了 1 万张照片的库去解析全部元数据。
 
 > 说明：视频播放使用 AppKit 的 `AVPlayerView`。SwiftUI 的 `VideoPlayer` 在
 > SPM 打包的 App 中会因 `_AVKit_SwiftUI` 类型元数据问题直接崩溃，因此未采用。
@@ -97,6 +117,8 @@ MIT，详见 [LICENSE](LICENSE)。
 | ESC | 退出查看器 |
 | ← / → | 上一张 / 下一张 |
 | 空格 | 视频播放 / 暂停 |
+| I | 显示 / 隐藏右侧信息栏 |
+| T | 显示 / 隐藏左侧缩略图列表 |
 | + / − | 放大 / 缩小 |
 | 0 / 1 | 适应窗口 / 100% |
 | F | 全屏 |

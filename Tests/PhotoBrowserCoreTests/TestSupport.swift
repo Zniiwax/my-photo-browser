@@ -46,6 +46,93 @@ enum TestSupport {
         return url
     }
 
+    /// 生成一张带 EXIF 的 JPEG，用于验证元数据读取。
+    @discardableResult
+    static func writeImageWithEXIF(
+        to url: URL,
+        width: Int = 1200,
+        height: Int = 800
+    ) throws -> URL {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let image = context.makeImage() else {
+            throw NSError(domain: "TestSupport", code: 10)
+        }
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "TestSupport", code: 11)
+        }
+
+        let exif: [CFString: Any] = [
+            kCGImagePropertyExifFNumber: 4.0,
+            kCGImagePropertyExifExposureTime: 1.0 / 250,
+            kCGImagePropertyExifISOSpeedRatings: [200],
+            kCGImagePropertyExifFocalLength: 35.0,
+            kCGImagePropertyExifFocalLenIn35mmFilm: 52,
+            kCGImagePropertyExifLensModel: "FE 35mm F1.8",
+            kCGImagePropertyExifDateTimeOriginal: "2026:06:11 17:56:53",
+            kCGImagePropertyExifMeteringMode: 5,
+            kCGImagePropertyExifExposureBiasValue: -0.3
+        ]
+        let tiff: [CFString: Any] = [
+            kCGImagePropertyTIFFMake: "SONY",
+            kCGImagePropertyTIFFModel: "ILCE-7M4",
+            kCGImagePropertyTIFFSoftware: "PhotoBrowserTest"
+        ]
+        let gps: [CFString: Any] = [
+            kCGImagePropertyGPSLatitude: 39.1031,
+            kCGImagePropertyGPSLatitudeRef: "N",
+            kCGImagePropertyGPSLongitude: 117.2009,
+            kCGImagePropertyGPSLongitudeRef: "E",
+            kCGImagePropertyGPSAltitude: 12.5,
+            kCGImagePropertyGPSAltitudeRef: 0
+        ]
+        let properties: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: exif,
+            kCGImagePropertyTIFFDictionary: tiff,
+            kCGImagePropertyGPSDictionary: gps
+        ]
+
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw NSError(domain: "TestSupport", code: 12)
+        }
+        return url
+    }
+
+    /// 生成一张**内嵌小预览图**的 JPEG，模拟相机 / iPhone 照片的结构。
+    /// 这类文件如果误用 FromImageIfAbsent，会读到内嵌的小图（实测 120×160）。
+    @discardableResult
+    static func writeImageWithEmbeddedThumbnail(
+        to url: URL,
+        width: Int = 1200,
+        height: Int = 900
+    ) throws -> URL {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let image = context.makeImage() else {
+            throw NSError(domain: "TestSupport", code: 20)
+        }
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "TestSupport", code: 21)
+        }
+        let properties: [CFString: Any] = [
+            kCGImageDestinationEmbedThumbnail: true
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw NSError(domain: "TestSupport", code: 22)
+        }
+        return url
+    }
+
     static func makeItem(
         name: String,
         kind: MediaKind = .photo,

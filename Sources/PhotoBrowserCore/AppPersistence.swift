@@ -17,6 +17,8 @@ public final class AppPersistence {
         static let scrollFolderPath = "scrollFolderPath"
         static let showVideos = "showVideos"
         static let sortMode = "sortMode"
+        static let showViewerThumbnails = "showViewerThumbnails"
+        static let showViewerInfo = "showViewerInfo"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -143,5 +145,23 @@ public final class AppPersistence {
     public var sortMode: String {
         get { defaults.string(forKey: Key.sortMode) ?? "fileName" }
         set { defaults.set(newValue, forKey: Key.sortMode) }
+    }
+
+    /// 查看器里是否显示左侧缩略图列表。
+    public var showViewerThumbnails: Bool {
+        get {
+            if defaults.object(forKey: Key.showViewerThumbnails) == nil { return true }
+            return defaults.bool(forKey: Key.showViewerThumbnails)
+        }
+        set { defaults.set(newValue, forKey: Key.showViewerThumbnails) }
+    }
+
+    /// 查看器里是否显示右侧信息栏。
+    public var showViewerInfo: Bool {
+        get {
+            if defaults.object(forKey: Key.showViewerInfo) == nil { return true }
+            return defaults.bool(forKey: Key.showViewerInfo)
+        }
+        set { defaults.set(newValue, forKey: Key.showViewerInfo) }
     }
 }

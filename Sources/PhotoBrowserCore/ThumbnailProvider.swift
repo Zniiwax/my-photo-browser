@@ -113,7 +113,10 @@ public final class ThumbnailProvider: @unchecked Sendable {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: pixelSize
         ]
-        if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) {
+        // 内嵌缩略图优先（速度快），但如果它比请求尺寸小太多（iPhone JPEG 里只有 120×160），
+        // 就回退到整图降采样，避免照片墙糊成一片。
+        if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary),
+           max(image.width, image.height) >= Int(Double(pixelSize) * 0.55) {
             return image
         }
         let forcedOptions: [CFString: Any] = [

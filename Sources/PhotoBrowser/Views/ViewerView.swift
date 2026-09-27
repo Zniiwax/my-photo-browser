@@ -9,20 +9,67 @@ struct ViewerView: View {
 
     @StateObject private var model = ViewerModel()
     @State private var monitor = ViewerKeyMonitor()
+    @State private var wantsThumbnailStrip: Bool
+    @State private var wantsInfoPanel: Bool
+    @State private var windowWidth: CGFloat = 0
+    @State private var pointerState = ViewerPointerState()
+
+    init(state: AppState, item: MediaItem) {
+        self.state = state
+        self.item = item
+        _wantsThumbnailStrip = State(initialValue: state.persistence.showViewerThumbnails)
+        _wantsInfoPanel = State(initialValue: state.persistence.showViewerInfo)
+    }
 
     var body: some View {
-        ZStack {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                topBar
+                Divider().overlay(Color.white.opacity(0.08))
+
+                HStack(spacing: 0) {
+                    if showThumbnailStrip {
+                        ViewerThumbnailStrip(
+                            items: state.displayItems,
+                            currentID: item.id) { id in
+                                state.openViewer(itemID: id)
+                            }
+                            .onHover { pointerState.isOverPanel = $0 }
+                        Divider().overlay(Color.white.opacity(0.08))
+                    }
+
+                    // 大图 + 悬浮控制条（控制条跟着图片区域居中）
+                    ZStack {
+                        stage
+                        if model.showControls {
+                            VStack {
+                                Spacer()
+                                if model.isVideo {
+                                    indexPill.padding(.bottom, 22)
+                                } else {
+                                    controlBar.padding(.bottom, 26)
+                                }
+                            }
+                            .transition(.opacity)
+                            .allowsHitTesting(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showInfoPanel {
+                        Divider().overlay(Color.white.opacity(0.08))
+                        ViewerInfoPanel(item: item, details: model.details)
+                            .onHover { pointerState.isOverPanel = $0 }
+                    }
+                }
+            }
+            .onAppear { windowWidth = geometry.size.width }
+            .onChange(of: geometry.size.width) { _, newValue in windowWidth = newValue }
+        }
+        .background(
             Color(white: 0.06)
                 .ignoresSafeArea()
-
-            if item.kind.isVideo {
-                VideoStageView(item: item, model: model)
-            } else {
-                ZoomableImageView(item: item, model: model)
-            }
-
-            overlay
-        }
+        )
         .onContinuousHover { phase in
             switch phase {
             case .active:
@@ -44,23 +91,37 @@ struct ViewerView: View {
         }
     }
 
-    // MARK: - 悬浮层
+    // MARK: - 面板可见性
+
+    /// 窗口太窄时自动收起，优先保证大图的面积。
+    private var showThumbnailStrip: Bool {
+        wantsThumbnailStrip && windowWidth >= 1020
+    }
+
+    private var showInfoPanel: Bool {
+        wantsInfoPanel && windowWidth >= 880
+    }
+
+    private func toggleThumbnailStrip() {
+        wantsThumbnailStrip.toggle()
+        state.persistence.showViewerThumbnails = wantsThumbnailStrip
+        model.revealControls()
+    }
+
+    private func toggleInfoPanel() {
+        wantsInfoPanel.toggle()
+        state.persistence.showViewerInfo = wantsInfoPanel
+        model.revealControls()
+    }
+
+    // MARK: - 大图
 
     @ViewBuilder
-    private var overlay: some View {
-        if model.showControls {
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                if model.isVideo {
-                    indexPill
-                        .padding(.bottom, 22)
-                } else {
-                    controlBar
-                        .padding(.bottom, 26)
-                }
-            }
-            .transition(.opacity)
+    private var stage: some View {
+        if item.kind.isVideo {
+            VideoStageView(item: item, model: model)
+        } else {
+            ZoomableImageView(item: item, model: model)
         }
     }
 
@@ -79,6 +140,18 @@ struct ViewerView: View {
 
             Spacer(minLength: 8)
 
+            PanelToggleButton(
+                systemName: "sidebar.left",
+                isOn: wantsThumbnailStrip && showThumbnailStrip,
+                help: "缩略图列表（T）",
+                action: toggleThumbnailStrip)
+
+            PanelToggleButton(
+                systemName: "info.circle",
+                isOn: wantsInfoPanel && showInfoPanel,
+                help: "图片信息（I）",
+                action: toggleInfoPanel)
+
             Button {
                 state.closeViewer()
             } label: {
@@ -92,7 +165,8 @@ struct ViewerView: View {
             .help("退出查看器（ESC）")
         }
         .padding(.horizontal, 20)
-        .padding(.top, 16)
+        .padding(.vertical, 10)
+        .background(Color.white.opacity(0.03))
     }
 
     private var subtitle: String {
@@ -149,7 +223,7 @@ struct ViewerView: View {
                     .frame(minWidth: 62)
                     .frame(height: 24)
             }
-            .help("适应窗口 ↔ 100%（双击图片也可以）")
+            .help("适应窗口 ↔ 100%（快捷键 1）")
 
             Button {
                 model.zoomIn()
@@ -205,6 +279,9 @@ struct ViewerView: View {
         monitor.onFit = { model.resetToFit() }
         monitor.onActualSize = { model.toggleActualSize() }
         monitor.onFullScreen = { WindowHelper.toggleFullScreen() }
+        monitor.onToggleThumbnailStrip = { toggleThumbnailStrip() }
+        monitor.onToggleInfo = { toggleInfoPanel() }
+        monitor.isPointerOverPanel = { pointerState.isOverPanel }
         monitor.onScrollZoom = { delta in
             guard !model.isVideo else { return }
             model.applyZoomDelta(delta)
@@ -218,6 +295,31 @@ struct ViewerView: View {
             }
         }
         monitor.start()
+    }
+}
+
+/// 记录鼠标是否停在侧栏上（引用类型，避免闭包捕获到过期状态）。
+private final class ViewerPointerState {
+    var isOverPanel = false
+}
+
+/// 顶部条上的小圆按钮（缩略图列表 / 图片信息）。
+private struct PanelToggleButton: View {
+    let systemName: String
+    let isOn: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.5))
+                .frame(width: 26, height: 26)
+                .background(Color.white.opacity(isOn ? 0.18 : 0.06), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 

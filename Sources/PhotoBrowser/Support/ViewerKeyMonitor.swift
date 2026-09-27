@@ -15,8 +15,12 @@ final class ViewerKeyMonitor {
     var onFit: (() -> Void)?
     var onActualSize: (() -> Void)?
     var onFullScreen: (() -> Void)?
+    var onToggleThumbnailStrip: (() -> Void)?
+    var onToggleInfo: (() -> Void)?
     var onScrollZoom: ((CGFloat) -> Void)?
     var onSwipe: ((Bool) -> Void)?
+    /// 鼠标是否停在左右面板上：是的话滚轮交给面板自己处理（滚列表），不再缩放图片。
+    var isPointerOverPanel: (() -> Bool)?
 
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
@@ -60,6 +64,8 @@ final class ViewerKeyMonitor {
         case 53: onClose?(); return true                 // ESC
         case 123: onPrevious?(); return true             // ←
         case 124: onNext?(); return true                 // →
+        case 126: onPrevious?(); return true             // ↑
+        case 125: onNext?(); return true                 // ↓
         case 49: onTogglePlay?(); return true            // 空格
         case 3: onFullScreen?(); return true             // F
         case 29: onFit?(); return true                   // 0
@@ -78,6 +84,8 @@ final class ViewerKeyMonitor {
         case "0": onFit?(); return true
         case "1": onActualSize?(); return true
         case "f", "F": onFullScreen?(); return true
+        case "t", "T": onToggleThumbnailStrip?(); return true
+        case "i", "I": onToggleInfo?(); return true
         default: return false
         }
     }
@@ -85,6 +93,10 @@ final class ViewerKeyMonitor {
     // MARK: - 滚轮 / 触控板
 
     private func handleScroll(_ event: NSEvent) -> Bool {
+        // 指针在侧栏上时，滚轮应该滚列表，而不是缩放图片。
+        if isPointerOverPanel?() == true {
+            return false
+        }
         let deltaX = event.scrollingDeltaX
         let deltaY = event.scrollingDeltaY
 

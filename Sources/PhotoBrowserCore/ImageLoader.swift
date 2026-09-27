@@ -35,8 +35,12 @@ public enum ImageLoader {
             return nil
         }
 
+        // 注意：这里必须用 FromImageAlways。
+        // iPhone 等相机拍的 JPEG 会在文件里内嵌一张很小的预览图（实测 120×160），
+        // 用 FromImageIfAbsent 会直接把那张小图当成"照片"返回，
+        // 于是查看器里再怎么"适应窗口"也只有 120×160 那么小。
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize)
