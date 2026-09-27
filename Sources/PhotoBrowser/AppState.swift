@@ -193,7 +193,9 @@ final class AppState: ObservableObject {
         DebugLog.log("openFolder \(folder.path)")
 
         let generation = scanGeneration
-        let scanner = MediaScanner(includeVideos: showVideos, batchSize: 48)
+        // 始终扫描视频：顶部数量要反映文件夹的真实内容，
+        // 「显示视频」只控制照片墙是否展示它们（关掉时数量不应变成 0）。
+        let scanner = MediaScanner(includeVideos: true, batchSize: 48)
         scanTask = Task { [weak self] in
             for await event in scanner.scan(folder: folder) {
                 guard let self else { return }
