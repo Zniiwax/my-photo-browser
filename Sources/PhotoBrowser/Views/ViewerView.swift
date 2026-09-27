@@ -166,7 +166,10 @@ struct ViewerView: View {
             } label: {
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.5))
+                    // 这一排里 PanelToggleButton 的 0.5 是「开关关掉」的颜色；
+                    // 排版是动作按钮（和删除同类），要用 0.85 那一档，
+                    // 否则会比邻居暗一档，看着像被禁用了。
+                    .foregroundStyle(.white.opacity(0.85))
                     .frame(width: 26, height: 26)
                     .background(Color.white.opacity(0.06), in: Circle())
             }
