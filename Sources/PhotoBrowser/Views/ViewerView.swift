@@ -152,6 +152,31 @@ struct ViewerView: View {
                 help: "图片信息（I）",
                 action: toggleInfoPanel)
 
+            // 用当前这一张做版式图。要多张就回瀑布流先选好 —— 两条路径各管一件事。
+            Menu {
+                ForEach(LayoutKind.allCases) { kind in
+                    let shortfall = kind.inputRule.shortfall(count: 1)
+                    Button {
+                        state.openLayoutStudio(with: [item], kind: kind)
+                    } label: {
+                        Text(shortfall > 0
+                             ? "\(kind.title)　还需 \(shortfall) 张"
+                             : "\(kind.title)　\(kind.subtitle)")
+                    }
+                    .disabled(!kind.inputRule.canSelect(count: 1))
+                }
+            } label: {
+                Image(systemName: "rectangle.3.group")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 26, height: 26)
+                    .background(Color.white.opacity(0.06), in: Circle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("用这一张做版式图")
+
             Button {
                 state.deleteFromContext()
             } label: {

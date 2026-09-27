@@ -1,0 +1,121 @@
+import Foundation
+import CoreGraphics
+
+/// 一次排版渲染的参数。默认值就是版式规格本身。
+///
+/// 字段按所属排版分组：最前面一组所有排版共用，后面几组各自只被一个排版读取。
+public struct LayoutOptions: Sendable, Equatable {
+
+    /// 画布比例。`auto` 只被内缩单图使用：画布跟照片自己的比例走，留白才四边均匀。
+    public enum Ratio: String, CaseIterable, Sendable, Identifiable {
+        case auto
+        case r3x4 = "3:4"
+        case r4x5 = "4:5"
+        case r1x1 = "1:1"
+        case r16x9 = "16:9"
+        case r9x16 = "9:16"
+
+        public var id: String { rawValue }
+
+        /// 固定比例对应的像素画布；`auto` 没有固定值。
+        public var pixelSize: CGSize? {
+            switch self {
+            case .auto: return nil
+            case .r3x4: return CGSize(width: 1080, height: 1440)
+            case .r4x5: return CGSize(width: 1080, height: 1350)
+            case .r1x1: return CGSize(width: 1080, height: 1080)
+            case .r16x9: return CGSize(width: 1920, height: 1080)
+            case .r9x16: return CGSize(width: 1080, height: 1920)
+            }
+        }
+    }
+
+    /// 散落拼贴的背景。
+    public enum Background: String, CaseIterable, Sendable, Identifiable {
+        /// 压暗的底图（默认）。
+        case photo
+        /// 上深下浅的渐变底。
+        case gradient
+
+        public var id: String { rawValue }
+    }
+
+    // MARK: 通用
+
+    public var ratio: Ratio = .r3x4
+    /// 直接指定画布像素尺寸，覆盖 `ratio`。
+    public var canvas: CGSize?
+    /// 裁切焦点，0.5 = 居中。
+    public var focus: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    /// 取色区域（0–1 相对坐标）。nil = 整张。
+    public var sampleRegion: CGRect?
+    public var saturate: CGFloat = 1
+    public var valueScale: CGFloat = 1
+    /// 用户指定的色块 / 底色 / 色带颜色，给了就跳过自动取色。
+    public var fixedColor: LayoutColor?
+
+    // MARK: 01 色块 + 单图
+
+    /// 上方色块占画布高度的比例。
+    public var split: CGFloat = 0.45
+
+    // MARK: 02 内缩单图
+
+    /// 四边留白占画布宽度的比例。
+    public var inset: CGFloat = 0.065
+
+    // MARK: 03 散落拼贴
+
+    /// 摆放随机种子，换个数换一种摆法。
+    public var seed: Int = 7
+    /// 小图数量；nil = 用给的全部（2–6）。
+    public var tiles: Int?
+    public var tileGap: CGFloat = 0.06
+    public var margin: CGFloat = 0.045
+    /// 底图压暗程度 0–1。
+    public var dim: CGFloat = 0.30
+    public var background: Background = .photo
+    public var gradientTop: LayoutColor = .gradientTop
+    public var gradientBottom: LayoutColor = .gradientBottom
+
+    // MARK: 04 三段式
+
+    /// 上小图条占画布高度的比例。
+    public var topRatio: CGFloat = 0.22
+    /// 中间色块占画布高度的比例。
+    public var midRatio: CGFloat = 0.14
+
+    // MARK: 05 胶片条
+
+    public var frames: Int = 3
+    /// 条缝占画布高度的比例。
+    public var seamRatio: CGFloat = 0.022
+    public var seamColor: LayoutColor = .seam
+
+    public init() {}
+
+    /// 各排版的规格默认值 —— 也就是「用户没提就别改」的那一组。
+    public static func defaults(for kind: LayoutKind) -> LayoutOptions {
+        var options = LayoutOptions()
+        switch kind {
+        case .colorBlockSingle:
+            options.ratio = .r3x4
+        case .insetPhoto:
+            // 默认跟照片同比例，留白才是均匀的，且几乎不裁照片。
+            options.ratio = .auto
+        case .scatterCollage:
+            options.ratio = .r3x4
+            options.tileGap = 0.06
+            options.margin = 0.045
+        case .threeBand:
+            options.ratio = .r3x4
+        case .filmstrip:
+            options.ratio = .r3x4
+            options.seamRatio = 0.022
+        }
+        return options
+    }
+}
+
+/// 内缩单图在 `auto` 比例下用的画布长边（对应 Python 版 `LONG_EDGE`）。
+public let layoutAutoCanvasLongEdge: CGFloat = 1440

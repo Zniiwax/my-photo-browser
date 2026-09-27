@@ -1,0 +1,295 @@
+import SwiftUI
+import CoreGraphics
+import PhotoBrowserCore
+
+/// CGImage 本身不可变，跨线程只读使用是安全的。
+private struct ImageBatch: @unchecked Sendable {
+    let images: [CGImage]
+}
+
+/// 排版面板的状态：素材、参数、渲染与导出。
+@MainActor
+final class LayoutStudioModel: ObservableObject {
+
+    /// 素材。数组顺序就是入参顺序 —— 第 1 张在某些排版里是底图 / 大图。
+    @Published var materials: [MediaItem]
+    @Published var kind: LayoutKind
+    @Published var options: LayoutOptions
+
+    @Published private(set) var outputs: [CGImage] = []
+    @Published private(set) var plans: [LayoutPlan] = []
+    @Published private(set) var previewIndex = 0
+    @Published private(set) var isRendering = false
+    @Published private(set) var isPreparing = true
+    @Published var status: String?
+    @Published var lastExportURL: URL?
+
+    private var sourceCache: [String: CGImage] = [:]
+    private var renderTask: Task<Void, Never>?
+    private var debounceTask: Task<Void, Never>?
+    private var generation = 0
+
+    init(items: [MediaItem], kind: LayoutKind) {
+        self.materials = items
+        self.kind = kind
+        self.options = LayoutOptions.defaults(for: kind)
+    }
+
+    // MARK: - 派生
+
+    var rule: LayoutInputRule { kind.inputRule }
+
+    /// 当前素材够不够这个排版。
+    var canRender: Bool { rule.canSelect(count: materials.count) }
+
+    /// 还差几张。
+    var shortfall: Int { rule.shortfall(count: materials.count) }
+
+    func canSelect(_ kind: LayoutKind) -> Bool {
+        kind.inputRule.canSelect(count: materials.count)
+    }
+
+    /// 这次会出几张成品。
+    var outputCount: Int { rule.perInput ? materials.count : 1 }
+
+    var currentPlan: LayoutPlan? {
+        plans.indices.contains(previewIndex) ? plans[previewIndex] : nil
+    }
+
+    var preview: CGImage? {
+        outputs.indices.contains(previewIndex) ? outputs[previewIndex] : nil
+    }
+
+    var notes: [LayoutNoteKind] { currentPlan?.notes ?? [] }
+
+    /// 数量检查：低于推荐值不是错误，只是会走兜底。
+    var countSummary: String {
+        let selected = materials.count
+        let rule = self.rule
+        // 1:1 排版（色块 + 单图、内缩单图）：一张进一张出，多选就是批量。
+        if rule.perInput {
+            return selected == 1
+                ? "已选 1 张 · 用这一张出一张"
+                : "已选 \(selected) 张 · 每张各出一张，共 \(selected) 张"
+        }
+        if shortfall > 0 {
+            return "已选 \(selected) 张 · 这个排版需要至少 \(rule.minimum) 张，还差 \(shortfall) 张"
+        }
+        var text = "已选 \(selected) 张"
+        if let maximum = rule.maximum, selected > maximum {
+            text += " · 这个排版最多用 \(maximum) 张"
+        } else if selected < rule.recommended {
+            text += " · 推荐 \(rule.recommended) 张"
+        }
+        return text
+    }
+
+    // MARK: - 交互
+
+    func select(_ kind: LayoutKind) {
+        guard kind != self.kind else { return }
+        self.kind = kind
+        self.options = LayoutOptions.defaults(for: kind)
+        previewIndex = 0
+        render()
+    }
+
+    func setRatio(_ ratio: LayoutOptions.Ratio) {
+        guard options.ratio != ratio else { return }
+        options.ratio = ratio
+        render()
+    }
+
+    func toggleInsetRatio() {
+        setRatio(options.ratio == .auto ? .r3x4 : .auto)
+    }
+
+    /// 「换一版」：换随机种子，换一种摆法。
+    func shuffle() {
+        options.seed = options.seed &+ 1
+        render()
+    }
+
+    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        materials.move(fromOffsets: source, toOffset: destination)
+        render()
+    }
+
+    func moveUp(_ position: Int) {
+        guard position > 0, position < materials.count else { return }
+        materials.swapAt(position - 1, position)
+        render()
+    }
+
+    func moveDown(_ position: Int) {
+        guard position >= 0, position + 1 < materials.count else { return }
+        materials.swapAt(position, position + 1)
+        render()
+    }
+
+    // MARK: - 增删素材
+
+    func removeMaterial(_ id: String) {
+        guard materials.count > 1 else { return }
+        materials.removeAll { $0.id == id }
+        previewIndex = 0
+        render()
+    }
+
+    /// 加入素材，已经在里面的跳过。
+    func addMaterials(_ items: [MediaItem]) {
+        let existing = Set(materials.map(\.id))
+        let fresh = items.filter { !existing.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        materials.append(contentsOf: fresh)
+        render()
+    }
+
+    func selectPreview(_ index: Int) {
+        guard outputs.indices.contains(index) else { return }
+        previewIndex = index
+    }
+
+    // MARK: - 渲染
+
+    /// 拖滑块时用：等手停下来再算，避免每一帧都重渲染。
+    func scheduleRender(delay: Duration = .milliseconds(120)) {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.render()
+        }
+    }
+
+    func render() {
+        renderTask?.cancel()
+        generation += 1
+        let current = generation
+
+        // 素材不够这个排版：不出图，等用户补素材。
+        guard canRender else {
+            isRendering = false
+            isPreparing = false
+            outputs = []
+            plans = []
+            previewIndex = 0
+            status = nil
+            return
+        }
+
+        isRendering = true
+        status = nil
+
+        let kind = self.kind
+        let options = self.options
+        let items = self.materials
+
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            let sources = await self.loadSources(for: items)
+            guard !Task.isCancelled else { return }
+            // 少读了任何一张都不行：素材顺序是有语义的（第 1 张是底图 / 大图），
+            // 悄悄丢掉一张会让后面所有角色错位。
+            guard sources.count == items.count else {
+                self.isRendering = false
+                self.isPreparing = false
+                self.outputs = []
+                self.plans = []
+                self.status = "有 \(items.count - sources.count) 张读不出来，先从素材里移除它们。"
+                return
+            }
+
+            let batch = ImageBatch(images: sources)
+            let result = await Task.detached(priority: .userInitiated) { () -> ([CGImage], [LayoutPlan]) in
+                let plans = Self.makePlans(kind: kind, options: options, sources: batch.images)
+                var images: [CGImage] = []
+                for plan in plans {
+                    if let image = LayoutRenderer.render(plan: plan, sources: batch.images) {
+                        images.append(image)
+                    }
+                }
+                return (images, plans)
+            }.value
+
+            guard !Task.isCancelled, self.generation == current else { return }
+            self.isRendering = false
+            self.isPreparing = false
+            self.outputs = result.0
+            self.plans = Array(result.1.prefix(result.0.count))
+            if self.previewIndex >= self.outputs.count { self.previewIndex = 0 }
+        }
+    }
+
+    /// 1:1 排版每张各出一份计划；N:1 排版整组出一份。
+    nonisolated private static func makePlans(
+        kind: LayoutKind,
+        options: LayoutOptions,
+        sources: [CGImage]
+    ) -> [LayoutPlan] {
+        if kind.inputRule.perInput {
+            return sources.compactMap {
+                LayoutPlanner.plan(kind: kind, options: options, sources: [$0])
+            }
+        }
+        return LayoutPlanner.plan(kind: kind, options: options, sources: sources).map { [$0] } ?? []
+    }
+
+    private func loadSources(for items: [MediaItem]) async -> [CGImage] {
+        var loaded = [CGImage?](repeating: nil, count: items.count)
+        await withTaskGroup(of: (Int, CGImage?).self) { group in
+            for (index, item) in items.enumerated() {
+                if let cached = sourceCache[item.id] {
+                    loaded[index] = cached
+                    continue
+                }
+                group.addTask {
+                    (index, LayoutImageLoader.load(url: item.url))
+                }
+            }
+            for await (index, image) in group {
+                loaded[index] = image
+                if let image, items.indices.contains(index) {
+                    sourceCache[items[index].id] = image
+                }
+            }
+        }
+        return loaded.compactMap { $0 }
+    }
+
+    // MARK: - 导出
+
+    var exportDirectory: URL { ExportDirectory.suggested }
+
+    func export() {
+        guard !outputs.isEmpty else {
+            status = "还没有可以导出的成品。"
+            return
+        }
+        do {
+            var written: [URL] = []
+            for (index, image) in outputs.enumerated() {
+                let number = outputs.count > 1 ? index + 1 : nil
+                written.append(try LayoutExporter.write(
+                    image,
+                    into: exportDirectory,
+                    name: kind.title,
+                    index: number))
+            }
+            lastExportURL = written.last
+            status = written.count == 1
+                ? "已导出 \(written[0].lastPathComponent)"
+                : "已导出 \(written.count) 张到「\(exportDirectory.lastPathComponent)」"
+        } catch {
+            status = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    func revealExport() {
+        guard let lastExportURL else {
+            NSWorkspace.shared.activateFileViewerSelecting([exportDirectory])
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([lastExportURL])
+    }
+}

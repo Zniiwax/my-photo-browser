@@ -83,7 +83,8 @@ struct GalleryView: View {
                                             height: cell.height,
                                             isSelected: state.selectedIDs.contains(cell.item.id),
                                             onDelete: { state.moveToTrash([cell.item.id]) },
-                                            onReveal: { state.revealInFinder(cell.item.url) })
+                                            onReveal: { state.revealInFinder(cell.item.url) },
+                                            onToggleSelection: { state.toggleSelection(cell.item.id) })
                                         .id(cell.item.id)
                                         .onTapGesture {
                                             // ⌘ 加减选、⇧ 连选，普通点击打开查看器。

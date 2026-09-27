@@ -1,0 +1,478 @@
+import XCTest
+import CoreGraphics
+@testable import PhotoBrowserCore
+
+/// 几何期望值全部来自 skill 版的实测输出（`compose.py` 打印的 JSON）：
+///
+/// - color-block-single：canvas [1080,1440] split 0.45
+/// - inset-photo：1600×1067 → canvas [1440,960] inset_px 94
+/// - three-band：bands {top 317, middle 202, bottom 921}
+/// - filmstrip：gap_px 32 frame_size [1080,458]
+final class LayoutTests: XCTestCase {
+
+    // MARK: - 测试用图
+
+    /// 一张纯色图。尺寸会直接影响 `auto` 画布和裁切，所以测试里显式指定。
+    private func solidImage(width: Int, height: Int, color: LayoutColor = LayoutColor(red: 200, green: 100, blue: 50)) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(color.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func plan(_ kind: LayoutKind, options: LayoutOptions, images: [CGImage]) -> LayoutPlan {
+        guard let plan = LayoutPlanner.plan(kind: kind, options: options, sources: images) else {
+            XCTFail("规划失败：\(kind)")
+            fatalError()
+        }
+        return plan
+    }
+
+    // MARK: - 01 色块 + 单图
+
+    func testColorBlockGeometry() {
+        let options = LayoutOptions.defaults(for: .colorBlockSingle)
+        options.split == 0.45 ? () : XCTFail("默认 split 应为 0.45")
+
+        let result = plan(.colorBlockSingle, options: options, images: [solidImage(width: 1600, height: 1067)])
+        XCTAssertEqual(result.width, 1080)
+        XCTAssertEqual(result.height, 1440)
+        XCTAssertEqual(result.geometry["block_h"], 648, "round(1440 × 0.45)")
+        XCTAssertEqual(result.colors["block_color"]?.hex, "#C86432", "纯色图取色应等于原色")
+        XCTAssertEqual(result.sampledColors, ["block_color"])
+        XCTAssertEqual(result.layers.count, 2)
+
+        guard case .photo(_, let rect, _) = result.layers[1] else {
+            return XCTFail("第二层应该是照片")
+        }
+        XCTAssertEqual(rect, CGRect(x: 0, y: 648, width: 1080, height: 792))
+    }
+
+    func testFixedColorSkipsSampling() {
+        var options = LayoutOptions.defaults(for: .colorBlockSingle)
+        options.fixedColor = LayoutColor(hex: "#2E4A5A")
+
+        let result = plan(.colorBlockSingle, options: options, images: [solidImage(width: 800, height: 600)])
+        XCTAssertEqual(result.colors["block_color"]?.hex, "#2E4A5A")
+        XCTAssertTrue(result.sampledColors.isEmpty, "用户指定了颜色就不该标记成自动取色")
+    }
+
+    // MARK: - 02 内缩单图
+
+    func testInsetAutoCanvasFollowsLandscapePhoto() {
+        let options = LayoutOptions.defaults(for: .insetPhoto)
+        let result = plan(.insetPhoto, options: options, images: [solidImage(width: 1600, height: 1067)])
+
+        // 1440 × (1067/1600) = 960.3 → 960
+        XCTAssertEqual(result.width, 1440)
+        XCTAssertEqual(result.height, 960)
+        XCTAssertEqual(result.geometry["inset_px"], 94, "round(1440 × 0.065) = 93.6")
+
+        guard case .photo(_, let rect, _) = result.layers[1] else {
+            return XCTFail("第二层应该是照片")
+        }
+        XCTAssertEqual(rect, CGRect(x: 94, y: 94, width: 1252, height: 772))
+    }
+
+    func testInsetAutoCanvasFollowsPortraitPhoto() {
+        let options = LayoutOptions.defaults(for: .insetPhoto)
+        let result = plan(.insetPhoto, options: options, images: [solidImage(width: 1067, height: 1600)])
+
+        // (1067/1600) × 1440 = 960.3 → 960，长边仍是 1440
+        XCTAssertEqual(result.width, 960)
+        XCTAssertEqual(result.height, 1440)
+        XCTAssertEqual(result.geometry["inset_px"], 62, "round(960 × 0.065) = 62.4")
+    }
+
+    func testInsetClampsInsteadOfFailing() {
+        var options = LayoutOptions.defaults(for: .insetPhoto)
+        options.ratio = .r1x1
+        options.inset = 0.49   // 会把照片挤没
+
+        let result = plan(.insetPhoto, options: options, images: [solidImage(width: 1000, height: 1000)])
+        XCTAssertEqual(result.geometry["box_w"], 100)
+        XCTAssertEqual(result.geometry["box_h"], 100)
+        XCTAssertTrue(result.notes.contains(.clampedGeometry))
+    }
+
+    // MARK: - 04 三段式
+
+    func testThreeBandGeometry() {
+        var options = LayoutOptions.defaults(for: .threeBand)
+        options.fixedColor = LayoutColor(hex: "#6E7A70")
+
+        let images = (0..<4).map { _ in solidImage(width: 1600, height: 1067) }
+        let result = plan(.threeBand, options: options, images: images)
+
+        XCTAssertEqual(result.width, 1080)
+        XCTAssertEqual(result.height, 1440)
+        XCTAssertEqual(result.geometry["top_h"], 317, "round(1440 × 0.22) = 316.8")
+        XCTAssertEqual(result.geometry["mid_h"], 202, "round(1440 × 0.14) = 201.6")
+        XCTAssertEqual(result.geometry["bottom_h"], 921, "1440 − 317 − 202")
+
+        // 底部一栏比前两栏宽 0px（1080 能被 3 整除），但第 3 栏是「剩下的宽度」。
+        XCTAssertEqual(result.geometry["cell_w"], 360)
+
+        // 小图条三张 + 色带 + 大图 = 5 层
+        XCTAssertEqual(result.layers.count, 5)
+        guard case .solid(let bandRect, _) = result.layers[3] else {
+            return XCTFail("第四层应该是色带")
+        }
+        XCTAssertEqual(bandRect, CGRect(x: 0, y: 317, width: 1080, height: 202))
+        XCTAssertFalse(result.notes.contains(.stripSplitFromSinglePhoto), "给够 4 张就不该走兜底")
+    }
+
+    func testThreeBandSplitsBigPhotoWhenStripIsShort() {
+        let options = LayoutOptions.defaults(for: .threeBand)
+        let result = plan(.threeBand, options: options, images: [solidImage(width: 1500, height: 1000)])
+
+        XCTAssertTrue(result.notes.contains(.stripSplitFromSinglePhoto))
+        // 1500 // 3 = 500
+        let stripSources = result.layers.prefix(3).compactMap { layer -> PhotoSource? in
+            guard case .photo(let source, _, _) = layer else { return nil }
+            return source
+        }
+        XCTAssertEqual(stripSources.count, 3)
+        XCTAssertEqual(stripSources[0].crop, CGRect(x: 0, y: 0, width: 500, height: 1000))
+        XCTAssertEqual(stripSources[2].crop, CGRect(x: 1000, y: 0, width: 500, height: 1000))
+    }
+
+    // MARK: - 05 胶片条
+
+    func testFilmstripGeometry() {
+        let options = LayoutOptions.defaults(for: .filmstrip)
+        let images = (0..<3).map { _ in solidImage(width: 1600, height: 1067) }
+        let result = plan(.filmstrip, options: options, images: images)
+
+        XCTAssertEqual(result.width, 1080)
+        XCTAssertEqual(result.height, 1440)
+        XCTAssertEqual(result.geometry["gap_px"], 32, "round(1440 × 0.022) = 31.68")
+        XCTAssertEqual(result.geometry["frame_h"], 458, "(1440 − 2×32) // 3 = 458")
+
+        let photoRects = result.layers.compactMap { layer -> CGRect? in
+            guard case .photo(_, let rect, _) = layer else { return nil }
+            return rect
+        }
+        XCTAssertEqual(photoRects, [
+            CGRect(x: 0, y: 0, width: 1080, height: 458),
+            CGRect(x: 0, y: 490, width: 1080, height: 458),
+            CGRect(x: 0, y: 980, width: 1080, height: 458)
+        ])
+        XCTAssertFalse(result.notes.contains(.framesReused))
+    }
+
+    func testFilmstripReusesFramesWhenShort() {
+        let options = LayoutOptions.defaults(for: .filmstrip)
+        let result = plan(.filmstrip, options: options, images: [solidImage(width: 800, height: 600)])
+
+        XCTAssertTrue(result.notes.contains(.framesReused))
+        XCTAssertEqual(result.sourceIndices, [0, 0, 0], "一张照片会被三条复用")
+    }
+
+    // MARK: - 03 散落拼贴
+
+    func testScatterDerivesTilesFromSinglePhoto() {
+        let options = LayoutOptions.defaults(for: .scatterCollage)
+        let result = plan(.scatterCollage, options: options, images: [solidImage(width: 1600, height: 1067)])
+
+        XCTAssertTrue(result.notes.contains(.tilesDerivedFromSinglePhoto))
+        XCTAssertEqual(result.geometry["tiles"], 6, "单张时从这张里截 6 块")
+        XCTAssertEqual(result.tileRects.count, 6)
+        XCTAssertTrue(result.sourceIndices.allSatisfy { $0 == 0 })
+    }
+
+    func testScatterUsesExtraPhotosAsTiles() {
+        let options = LayoutOptions.defaults(for: .scatterCollage)
+        let images = (0..<4).map { _ in solidImage(width: 1600, height: 1067) }
+        let result = plan(.scatterCollage, options: options, images: images)
+
+        XCTAssertFalse(result.notes.contains(.tilesDerivedFromSinglePhoto))
+        XCTAssertEqual(result.geometry["tiles"], 3, "1 张底图 + 3 张小图")
+        XCTAssertEqual(result.sourceIndices, [1, 2, 3], "底图是第 1 张，小图从第 2 张开始")
+    }
+
+    func testScatterTileCountIsClampedToSpecRange() {
+        var options = LayoutOptions.defaults(for: .scatterCollage)
+        options.tiles = 99
+        let images = (0..<3).map { _ in solidImage(width: 800, height: 600) }
+        let result = plan(.scatterCollage, options: options, images: images)
+
+        XCTAssertEqual(result.geometry["tiles"], 6, "小图数量上限是 6")
+    }
+
+    /// 摆放结果的结构不变量。同一 seed 必须完全可复现。
+    func testScatterPlanInvariants() {
+        let margin = 0.045
+        for count in 2...6 {
+            for seed in [1, 7, 42, 1234] {
+                let boxes = LayoutPlanner.planTiles(count: count, seed: seed, gap: 0.06, margin: margin)
+                let label = "count=\(count) seed=\(seed)"
+
+                XCTAssertEqual(boxes.count, count, label)
+                for box in boxes {
+                    XCTAssertGreaterThan(box.width, 0, label)
+                    XCTAssertGreaterThan(box.height, 0, label)
+                    XCTAssertGreaterThanOrEqual(box.minX, margin - 1e-9, "\(label) 左边越界")
+                    XCTAssertGreaterThanOrEqual(box.minY, margin - 1e-9, "\(label) 上边越界")
+                    XCTAssertLessThanOrEqual(box.maxX, 1 - margin + 1e-9, "\(label) 右边越界")
+                    XCTAssertLessThanOrEqual(box.maxY, 1 - margin + 1e-9, "\(label) 下边越界")
+                }
+
+                // 小图之间不能互相压住。
+                for i in boxes.indices {
+                    for j in boxes.indices where j > i {
+                        let a = boxes[i].insetBy(dx: 0.001, dy: 0.001)
+                        let b = boxes[j].insetBy(dx: 0.001, dy: 0.001)
+                        XCTAssertFalse(a.intersects(b), "\(label) 第 \(i) 和 \(j) 块重叠")
+                    }
+                }
+            }
+        }
+    }
+
+    func testScatterIsDeterministicPerSeed() {
+        let first = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
+        let second = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
+        XCTAssertEqual(first, second, "同一个 seed 必须摆出同一版")
+
+        let other = LayoutPlanner.planTiles(count: 4, seed: 8, gap: 0.06, margin: 0.045)
+        XCTAssertNotEqual(first, other, "换 seed 应该换一版")
+    }
+
+    func testScatterFirstTileOfEachColumnIsTallest() {
+        // count=4 → 左右各 2 块，没有通栏；每栏第一块最大。
+        let boxes = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
+        XCTAssertEqual(boxes.count, 4)
+        // 交错后的顺序是 左0, 右0, 左1, 右1
+        XCTAssertGreaterThan(boxes[0].height, boxes[2].height)
+        XCTAssertGreaterThan(boxes[1].height, boxes[3].height)
+    }
+
+    // MARK: - 输入规则
+
+    func testInputRules() {
+        XCTAssertTrue(LayoutKind.colorBlockSingle.inputRule.perInput, "单图排版是 1:1，多选等于批量")
+        XCTAssertTrue(LayoutKind.insetPhoto.inputRule.perInput)
+        XCTAssertFalse(LayoutKind.scatterCollage.inputRule.perInput, "拼贴是 N:1")
+        XCTAssertFalse(LayoutKind.threeBand.inputRule.perInput)
+        XCTAssertFalse(LayoutKind.filmstrip.inputRule.perInput)
+
+        // 界面的下限是「合理使用的下限」，不是引擎的能力边界。
+        XCTAssertEqual(LayoutKind.colorBlockSingle.inputRule.minimum, 1)
+        XCTAssertEqual(LayoutKind.insetPhoto.inputRule.minimum, 1)
+        XCTAssertEqual(LayoutKind.scatterCollage.inputRule.minimum, 3, "1 张底图 + 最少 2 张小图")
+        XCTAssertEqual(LayoutKind.threeBand.inputRule.minimum, 4, "1 张大图 + 正好 3 张小图条")
+        XCTAssertEqual(LayoutKind.filmstrip.inputRule.minimum, 3)
+
+        XCTAssertEqual(LayoutKind.scatterCollage.inputRule.maximum, 7)
+        XCTAssertEqual(LayoutKind.threeBand.inputRule.maximum, 4)
+    }
+
+    func testShortfallAndSelectability() {
+        let collage = LayoutKind.scatterCollage.inputRule
+        XCTAssertFalse(collage.canSelect(count: 1))
+        XCTAssertFalse(collage.canSelect(count: 2))
+        XCTAssertTrue(collage.canSelect(count: 3))
+        XCTAssertEqual(collage.shortfall(count: 1), 2)
+        XCTAssertEqual(collage.shortfall(count: 3), 0)
+
+        // 1:1 排版选一张就够。
+        XCTAssertTrue(LayoutKind.colorBlockSingle.inputRule.canSelect(count: 1))
+        XCTAssertFalse(LayoutKind.colorBlockSingle.inputRule.canSelect(count: 0))
+    }
+
+    /// 界面的下限不影响引擎：各排版都还有兜底方案，单张也能规划出来。
+    func testEngineStillPlansWithSingleSource() {
+        for kind in LayoutKind.allCases {
+            let plan = LayoutPlanner.plan(
+                kind: kind,
+                options: LayoutOptions.defaults(for: kind),
+                sources: [solidImage(width: 800, height: 600)])
+            XCTAssertNotNil(plan, "\(kind) 单张也应该能出图（走兜底）")
+        }
+    }
+
+    func testPlanReturnsNilBelowMinimum() {
+        let options = LayoutOptions.defaults(for: .scatterCollage)
+        XCTAssertNil(LayoutPlanner.plan(kind: .scatterCollage, options: options, sources: []))
+    }
+
+    func testNotesCoverBelowRecommendedAndTruncation() {
+        let options = LayoutOptions.defaults(for: .threeBand)
+        let images = (0..<6).map { _ in solidImage(width: 800, height: 600) }
+        let result = plan(.threeBand, options: options, images: images)
+
+        XCTAssertTrue(result.notes.contains(.belowRecommended(selected: 6, recommended: 4)) == false,
+                      "6 张高于推荐值，不该提示")
+        XCTAssertTrue(result.notes.contains(.truncated(used: 4, ignored: 2)))
+
+        let few = LayoutPlanner.plan(
+            kind: .threeBand,
+            options: options,
+            sources: [solidImage(width: 800, height: 600)])
+        XCTAssertTrue(few?.notes.contains(.belowRecommended(selected: 1, recommended: 4)) ?? false)
+    }
+
+    // MARK: - 渲染与导出
+
+    func testRenderProducesCanvasSizedImage() {
+        for kind in LayoutKind.allCases {
+            let options = LayoutOptions.defaults(for: kind)
+            let images = (0..<4).map { _ in solidImage(width: 1200, height: 800) }
+            let plan = plan(kind, options: options, images: images)
+            guard let image = LayoutRenderer.render(plan: plan, sources: images) else {
+                return XCTFail("渲染失败：\(kind)")
+            }
+            XCTAssertEqual(image.width, plan.width, "\(kind) 宽度不符")
+            XCTAssertEqual(image.height, plan.height, "\(kind) 高度不符")
+        }
+    }
+
+    func testRenderUsesPhotoNotBlackFiller() {
+        // 内缩单图：底色是取色，中间是照片，两者都不该是黑的。
+        var options = LayoutOptions.defaults(for: .insetPhoto)
+        options.ratio = .r1x1
+        options.inset = 0.1
+        let images = [solidImage(width: 1000, height: 1000, color: LayoutColor(red: 220, green: 40, blue: 40))]
+
+        let plan = plan(.insetPhoto, options: options, images: images)
+        let image = LayoutRenderer.render(plan: plan, sources: images)
+        let center = try? XCTUnwrap(pixel(in: XCTUnwrap(image), x: 540, y: 540))
+
+        XCTAssertEqual(center?.red, 220)
+        XCTAssertEqual(center?.green, 40)
+        XCTAssertEqual(center?.blue, 40)
+    }
+
+    func testExportNaming() {
+        let date = Date(timeIntervalSince1970: 0)
+        let name = ExportNaming.fileName(
+            name: "散落拼贴", date: date,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(name, "1970-01-01 080000 散落拼贴.png")
+
+        let indexed = ExportNaming.fileName(
+            name: "色块 + 单图", date: date, index: 3,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(indexed, "1970-01-01 080000 色块 + 单图-3.png")
+
+        XCTAssertEqual(ExportNaming.sanitize("a/b:c"), "a-b-c")
+        XCTAssertEqual(ExportNaming.sanitize("   "), "排版")
+    }
+
+    func testDefaultExportDirectorySitsUnderDownloads() {
+        let suggested = ExportDirectory.suggested
+        XCTAssertEqual(suggested.lastPathComponent, "PhotoBrowser 导出")
+        XCTAssertEqual(suggested.deletingLastPathComponent().lastPathComponent, "Downloads")
+    }
+
+    func testExportDoesNotOverwrite() throws {
+        let directory = try TestSupport.makeTempDirectory(name: "export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let image = solidImage(width: 64, height: 64)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = try LayoutExporter.write(image, into: directory, name: "胶片条", date: date)
+        let second = try LayoutExporter.write(image, into: directory, name: "胶片条", date: date)
+
+        XCTAssertNotEqual(first, second, "同名不该覆盖")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertTrue(second.lastPathComponent.contains("-2"))
+    }
+
+    func testPNGDataIsValid() throws {
+        let image = solidImage(width: 40, height: 24)
+        let data = try XCTUnwrap(LayoutExporter.pngData(image))
+        XCTAssertGreaterThan(data.count, 8)
+
+        // PNG 魔数
+        XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(decoded.width, 40)
+        XCTAssertEqual(decoded.height, 24)
+    }
+
+    // MARK: - 取色
+
+    func testSamplerReturnsSolidColor() {
+        let color = BlockColorSampler.sample(solidImage(width: 400, height: 300, color: LayoutColor(red: 200, green: 100, blue: 50)))
+        XCTAssertEqual(color, LayoutColor(red: 200, green: 100, blue: 50))
+    }
+
+    func testSamplerIgnoresDeadBlackBorder() {
+        // 七成黑边 + 三成红：黑的部分会被丢掉，取到红。
+        let image = image(width: 300, height: 300) { context in
+            context.setFillColor(LayoutColor.black.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 300))
+            context.setFillColor(LayoutColor(red: 220, green: 30, blue: 30).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 90))
+        }
+        let color = BlockColorSampler.sample(image)
+        XCTAssertEqual(color.red, 220)
+        XCTAssertLessThan(color.green, 60)
+        XCTAssertLessThan(color.blue, 60)
+    }
+
+    func testSamplerHonoursRegion() {
+        // 上半蓝、下半黄。CGContext 原点在左下，所以 y 大的是上半。
+        let blue = LayoutColor(red: 20, green: 40, blue: 220)
+        let yellow = LayoutColor(red: 230, green: 210, blue: 20)
+        let image = image(width: 300, height: 300) { context in
+            context.setFillColor(blue.cgColor)
+            context.fill(CGRect(x: 0, y: 150, width: 300, height: 150))
+            context.setFillColor(yellow.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 150))
+        }
+
+        // region 是相对坐标、原点在左上角。
+        let top = BlockColorSampler.sample(image, region: CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        XCTAssertGreaterThan(top.blue, top.red, "上半应取到蓝色")
+
+        let bottom = BlockColorSampler.sample(image, region: CGRect(x: 0, y: 0.5, width: 1, height: 0.5))
+        XCTAssertGreaterThan(bottom.red, bottom.blue, "下半应取到黄色")
+    }
+
+    func testSamplerSaturateZeroGivesGray() {
+        let image = solidImage(width: 200, height: 200, color: LayoutColor(red: 220, green: 60, blue: 30))
+        let gray = BlockColorSampler.sample(image, saturate: 0)
+        // 饱和度归零后应该只剩明度，三通道接近。
+        XCTAssertLessThanOrEqual(abs(gray.red - gray.green), 2)
+        XCTAssertLessThanOrEqual(abs(gray.green - gray.blue), 2)
+    }
+
+    func testHexParsing() {
+        XCTAssertEqual(LayoutColor(hex: "#BB4F9E"), LayoutColor(red: 187, green: 79, blue: 158))
+        XCTAssertEqual(LayoutColor(hex: "bb4f9e"), LayoutColor(red: 187, green: 79, blue: 158))
+        XCTAssertEqual(LayoutColor(hex: "#f0a"), LayoutColor(red: 255, green: 0, blue: 170))
+        XCTAssertNil(LayoutColor(hex: "#12345"))
+        XCTAssertNil(LayoutColor(hex: "xyz"))
+        XCTAssertEqual(LayoutColor(red: 187, green: 79, blue: 158).hex, "#BB4F9E")
+    }
+
+    // MARK: - 小工具
+
+    private func image(width: Int, height: Int, draw: (CGContext) -> Void) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        draw(context)
+        return context.makeImage()!
+    }
+
+    private func pixel(in image: CGImage, x: Int, y: Int) -> LayoutColor? {
+        guard let data = image.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return nil }
+        let offset = y * image.bytesPerRow + x * 4
+        guard offset + 2 < CFDataGetLength(data) else { return nil }
+        return LayoutColor(red: Int(bytes[offset]), green: Int(bytes[offset + 1]), blue: Int(bytes[offset + 2]))
+    }
+}

@@ -52,6 +52,9 @@ final class AppState: ObservableObject {
     @Published private(set) var viewerItemID: String?
     /// 瀑布流里通过 ⌘ 点击 / ⇧ 点击 / ⌘A 选中的条目。
     @Published private(set) var selectedIDs: Set<String> = []
+    /// 选中项的先后顺序。排版要用它 —— 散落拼贴的第 1 张是底图、
+    /// 三段式的第 1 张是大图，顺序本身就是入参的一部分。
+    @Published private(set) var selectedOrder: [String] = []
     @Published var isDropTargeted = false
     @Published private(set) var recentFolderName: String?
     @Published private(set) var recentFolderAvailable = false
@@ -215,6 +218,7 @@ final class AppState: ObservableObject {
         pendingScrollOffset = 0
         didHandleRestore = false
         selectedIDs = []
+        selectedOrder = []
         selectionAnchorID = nil
         trashedIDs = []
         lastTrash = nil
@@ -257,6 +261,7 @@ final class AppState: ObservableObject {
         issueCount = 0
         viewerItemID = nil
         selectedIDs = []
+        selectedOrder = []
         selectionAnchorID = nil
         trashedIDs = []
         lastTrash = nil
@@ -405,6 +410,19 @@ final class AppState: ObservableObject {
 
     func isSelected(_ id: String) -> Bool { selectedIDs.contains(id) }
 
+    /// 按选中顺序排列的条目，供排版使用。
+    var orderedSelection: [MediaItem] {
+        selectedOrder.compactMap { id in
+            guard let index = indexByID[id], allItems.indices.contains(index) else { return nil }
+            return allItems[index]
+        }
+    }
+
+    /// 调整选中项的顺序（排版里的素材列表拖拽 / 上下移动）。
+    func moveSelection(fromOffsets source: IndexSet, toOffset destination: Int) {
+        selectedOrder.move(fromOffsets: source, toOffset: destination)
+    }
+
     /// 普通点击打开查看器并清空选择；⌘ 点击加减单项；⇧ 点击按当前顺序连选。
     func handleCellTap(itemID: String, command: Bool, shift: Bool) {
         if command {
@@ -422,8 +440,10 @@ final class AppState: ObservableObject {
     func toggleSelection(_ id: String) {
         if selectedIDs.contains(id) {
             selectedIDs.remove(id)
+            selectedOrder.removeAll { $0 == id }
         } else {
             selectedIDs.insert(id)
+            selectedOrder.append(id)
         }
         selectionAnchorID = id
     }
@@ -432,21 +452,53 @@ final class AppState: ObservableObject {
         guard let start = displayItems.firstIndex(where: { $0.id == anchorID }),
               let end = displayItems.firstIndex(where: { $0.id == targetID }) else { return }
         let range = start <= end ? start...end : end...start
-        selectedIDs.formUnion(displayItems[range].map(\.id))
+        let ids = displayItems[range].map(\.id)
+        let added = ids.filter { !selectedIDs.contains($0) }
+        selectedIDs.formUnion(ids)
+        selectedOrder.append(contentsOf: added)
     }
 
     func selectAll() {
         guard !displayItems.isEmpty else { return }
         selectedIDs = Set(displayItems.map(\.id))
+        selectedOrder = displayItems.map(\.id)
         selectionAnchorID = displayItems.first?.id
     }
 
     func clearSelection() {
         selectedIDs = []
+        selectedOrder = []
         selectionAnchorID = nil
     }
 
     // MARK: - 删除（移到废纸篓）
+
+    // MARK: - 排版
+
+    /// 非 nil 时弹出排版面板。
+    @Published var layoutStudio: LayoutStudioRequest?
+
+    func openLayoutStudio(kind: LayoutKind) {
+        openLayoutStudio(with: orderedSelection, kind: kind)
+    }
+
+    /// 指定素材打开排版面板（查看器里就是「用当前这一张」）。
+    func openLayoutStudio(with items: [MediaItem], kind: LayoutKind) {
+        // 排版渲染走 ImageIO 解码，视频用不了。
+        let stills = items.filter { $0.kind.isStill }
+        guard !stills.isEmpty else {
+            showBanner("视频不能用于排版，请选照片。")
+            return
+        }
+        if stills.count < items.count {
+            showBanner("已跳过 \(items.count - stills.count) 个视频，排版只用照片。")
+        }
+        layoutStudio = LayoutStudioRequest(items: stills, kind: kind)
+    }
+
+    func closeLayoutStudio() {
+        layoutStudio = nil
+    }
 
     /// 当前上下文里有没有可删除的东西：查看器打开着，或者瀑布流里有选中项。
     var canDeleteFromContext: Bool { viewerItemID != nil || hasSelection }
@@ -520,6 +572,7 @@ final class AppState: ObservableObject {
         for result in succeeded { evictCaches(for: result.originalURL) }
 
         selectedIDs.subtract(removedIDs)
+        selectedOrder.removeAll { removedIDs.contains($0) }
         if let anchor = selectionAnchorID, removedIDs.contains(anchor) { selectionAnchorID = nil }
 
         rebuildDisplay(applySort: false)

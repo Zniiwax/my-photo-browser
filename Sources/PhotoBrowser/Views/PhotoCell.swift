@@ -9,6 +9,7 @@ struct PhotoCell: View {
     var isSelected: Bool = false
     var onDelete: () -> Void = {}
     var onReveal: () -> Void = {}
+    var onToggleSelection: () -> Void = {}
 
     @State private var image: CGImage?
     @State private var failed = false
@@ -148,23 +149,37 @@ struct PhotoCell: View {
         .padding(8)
     }
 
-    /// 选中标记：左上角的对勾。
+    /// 左上角的选择圈：悬停时先露出空心圈，点一下即选中；选中后变成实心对勾。
+    /// 这样「多选」不再只靠 ⌘ 点击这种没提示的隐藏操作。
     @ViewBuilder
     private var selectionBadge: some View {
-        if isSelected {
+        if isSelected || hovering {
             VStack {
                 HStack {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 16))
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color.accentColor)
-                        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    Button(action: onToggleSelection) {
+                        ZStack {
+                            Circle()
+                                .fill(isSelected ? Color.accentColor : Color.black.opacity(0.28))
+                                .frame(width: 18, height: 18)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                            } else {
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(0.95), lineWidth: 1.6)
+                                    .frame(width: 18, height: 18)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isSelected ? "取消选择" : "选中（可多选，然后排版或移到废纸篓）")
                     Spacer()
                 }
                 Spacer()
             }
             .padding(6)
-            .allowsHitTesting(false)
         }
     }
 

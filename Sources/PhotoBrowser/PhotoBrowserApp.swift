@@ -15,6 +15,13 @@ struct PhotoBrowserApp: App {
                 : FileManager.default.currentDirectoryPath
             SelfTest.run(folderPath: path)
         }
+        // 排版自检：PhotoBrowser --selftest-layout <文件夹>
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-layout") {
+            let path = CommandLine.arguments.count > index + 1
+                ? CommandLine.arguments[index + 1]
+                : FileManager.default.currentDirectoryPath
+            LayoutSelfTest.run(folderPath: path)
+        }
     }
 
     var body: some Scene {

@@ -40,6 +40,9 @@ struct RootView: View {
         .onAppear {
             state.onAppear()
         }
+        .sheet(item: $state.layoutStudio) { request in
+            LayoutStudioView(state: state, request: request)
+        }
     }
 
     @ViewBuilder
