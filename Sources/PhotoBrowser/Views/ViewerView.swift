@@ -26,7 +26,7 @@ struct ViewerView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 topBar
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(DS.OnDark.hairline)
 
                 HStack(spacing: 0) {
                     if showThumbnailStrip {
@@ -36,7 +36,7 @@ struct ViewerView: View {
                                 state.openViewer(itemID: id)
                             }
                             .onHover { pointerState.isOverPanel = $0 }
-                        Divider().overlay(Color.white.opacity(0.08))
+                        Divider().overlay(DS.OnDark.hairline)
                     }
 
                     // 大图 + 悬浮控制条（控制条跟着图片区域居中）
@@ -58,7 +58,7 @@ struct ViewerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if showInfoPanel {
-                        Divider().overlay(Color.white.opacity(0.08))
+                        Divider().overlay(DS.OnDark.hairline)
                         ViewerInfoPanel(item: item, details: model.details)
                             .onHover { pointerState.isOverPanel = $0 }
                     }
@@ -68,7 +68,7 @@ struct ViewerView: View {
             .onChange(of: geometry.size.width) { _, newValue in windowWidth = newValue }
         }
         .background(
-            Color(white: 0.06)
+            DS.OnDark.background
                 .ignoresSafeArea()
         )
         .onContinuousHover { phase in
@@ -130,12 +130,12 @@ struct ViewerView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.fileName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(DS.Text.primaryEmphasis)
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .foregroundStyle(.white.opacity(0.5))
             }
 
@@ -165,13 +165,13 @@ struct ViewerView: View {
                 isLayoutPickerPresented = true
             } label: {
                 Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(DS.Text.primaryEmphasis)
                     // 这一排里 PanelToggleButton 的 0.5 是「开关关掉」的颜色；
                     // 排版是动作按钮（和删除同类），要用 0.85 那一档，
                     // 否则会比邻居暗一档，看着像被禁用了。
                     .foregroundStyle(.white.opacity(0.85))
                     .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.06), in: Circle())
+                    .background(DS.OnDark.circle, in: Circle())
             }
             .buttonStyle(.plain)
             // square.grid.2x2 的系统自带名称是「网格视图」，对读屏来说是错的语义。
@@ -188,10 +188,10 @@ struct ViewerView: View {
                 state.deleteFromContext()
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(DS.Text.primaryEmphasis)
                     .foregroundStyle(.white.opacity(0.85))
                     .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.06), in: Circle())
+                    .background(DS.OnDark.circle, in: Circle())
             }
             .buttonStyle(.plain)
             .help("移到废纸篓（⌘⌫）")
@@ -200,17 +200,17 @@ struct ViewerView: View {
                 state.closeViewer()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(DS.Text.secondaryEmphasis)
                     .foregroundStyle(.white)
                     .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.14), in: Circle())
+                    .background(DS.OnDark.circleActive, in: Circle())
             }
             .buttonStyle(.plain)
             .help("退出查看器（ESC）")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.03))
+        .background(DS.OnDark.bar)
     }
 
     private var subtitle: String {
@@ -231,7 +231,7 @@ struct ViewerView: View {
 
     private var indexPill: some View {
         Text(indexText)
-            .font(.system(size: 11))
+            .font(DS.Text.secondary)
             .monospacedDigit()
             .foregroundStyle(.white.opacity(0.85))
             .padding(.horizontal, 12)
@@ -242,7 +242,7 @@ struct ViewerView: View {
     private var controlBar: some View {
         HStack(spacing: 8) {
             Text(indexText)
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.7))
                 .padding(.trailing, 4)
@@ -262,7 +262,7 @@ struct ViewerView: View {
                 model.toggleActualSize()
             } label: {
                 Text(model.zoomLabel)
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .monospacedDigit()
                     .frame(minWidth: 62)
                     .frame(height: 24)
@@ -289,19 +289,19 @@ struct ViewerView: View {
             .help("全屏（F）")
         }
         .buttonStyle(.plain)
-        .font(.system(size: 12))
+        .font(DS.Text.primary)
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(DS.OnDark.hairline))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .environment(\.colorScheme, .dark)
     }
 
     private var separator: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.16))
+            .fill(DS.OnDark.hairline)
             .frame(width: 1, height: 16)
     }
 
@@ -358,8 +358,8 @@ private struct PanelToggleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isOn ? Color.white : Color.white.opacity(0.5))
+                .font(DS.Text.primaryEmphasis)
+                .foregroundStyle(isOn ? Color.white : DS.OnDark.inactive)
                 .frame(width: 26, height: 26)
                 .background(Color.white.opacity(isOn ? 0.18 : 0.06), in: Circle())
         }
@@ -388,11 +388,11 @@ struct VideoStageView: View {
             } else if model.videoFailed {
                 VStack(spacing: 10) {
                     Image(systemName: "video.slash")
-                        .font(.system(size: 34, weight: .light))
+                        .font(DS.Text.illustration)
                     Text("这个视频格式无法播放")
-                        .font(.system(size: 13))
+                        .font(DS.Text.primary)
                     Text(item.fileName)
-                        .font(.system(size: 11))
+                        .font(DS.Text.secondary)
                         .foregroundStyle(.white.opacity(0.5))
                 }
                 .foregroundStyle(.white.opacity(0.78))

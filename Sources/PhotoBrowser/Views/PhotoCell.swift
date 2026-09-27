@@ -52,9 +52,9 @@ struct PhotoCell: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                 .strokeBorder(
                     isSelected
                         ? Color.accentColor
@@ -78,15 +78,15 @@ struct PhotoCell: View {
 
     private var placeholder: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.05))
+            .fill(DS.Surface.card)
     }
 
     private var failureBadge: some View {
         VStack(spacing: 6) {
             Image(systemName: item.kind.isVideo ? "video.slash" : "photo.badge.exclamationmark")
-                .font(.system(size: 16))
+                .font(DS.Text.iconLarge)
             Text(item.fileName)
-                .font(.system(size: 10))
+                .font(DS.Text.caption)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
         }
@@ -106,7 +106,7 @@ struct PhotoCell: View {
                 Spacer()
                 HStack(alignment: .bottom, spacing: 6) {
                     Text(item.fileName)
-                        .font(.system(size: 11))
+                        .font(DS.Text.secondary)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -127,15 +127,15 @@ struct PhotoCell: View {
                 Spacer()
                 if item.kind == .raw {
                     Text("RAW")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(DS.Text.glyph)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
                         .opacity(hovering ? 1 : 0)
                 }
                 Button(action: onDelete) {
                     Image(systemName: "trash")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(DS.Text.captionEmphasis)
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .background(.ultraThinMaterial, in: Circle())
@@ -163,7 +163,7 @@ struct PhotoCell: View {
                                 .frame(width: 18, height: 18)
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(DS.Text.captionEmphasis)
                                     .foregroundStyle(.white)
                             } else {
                                 Circle()

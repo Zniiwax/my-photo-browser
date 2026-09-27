@@ -40,23 +40,23 @@ struct HeaderBar: View {
     private var selectionBar: some View {
         HStack(spacing: 10) {
             Text("已选 \(state.selectionCount) 项")
-                .font(.system(size: 12, weight: .medium))
+                .font(DS.Text.primaryEmphasis)
                 .monospacedDigit()
 
             Button("移到废纸篓") { state.deleteSelection() }
                 .buttonStyle(.borderless)
-                .font(.system(size: 12))
+                .font(DS.Text.primary)
                 .help("移到废纸篓（⌘⌫）")
 
             Button("取消") { state.clearSelection() }
                 .buttonStyle(.borderless)
-                .font(.system(size: 12))
+                .font(DS.Text.primary)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .background(DS.Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(DS.Surface.hairline))
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
@@ -66,7 +66,7 @@ struct HeaderBar: View {
             isLayoutPickerPresented = true
         } label: {
             Label("排版", systemImage: "square.grid.2x2")
-                .font(.system(size: 12))
+                .font(DS.Text.primary)
         }
         .buttonStyle(.plain)
         .disabled(!state.hasSelection)
@@ -86,7 +86,7 @@ struct HeaderBar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(DS.Text.title)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -97,7 +97,7 @@ struct HeaderBar: View {
             }
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -109,11 +109,11 @@ struct HeaderBar: View {
             folderMenuItems
         } label: {
             Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .semibold))
+                .font(DS.Text.captionEmphasis)
                 .foregroundStyle(isHoveringTitle ? Color.primary : Color.secondary)
                 .frame(width: 20, height: 20)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                         .fill(Color.primary.opacity(isHoveringTitle ? 0.10 : 0))
                 )
                 .contentShape(Rectangle())
@@ -193,7 +193,7 @@ struct HeaderBar: View {
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(.system(size: 15))
+                .font(DS.Text.iconLarge)
                 .foregroundStyle(.secondary)
         }
         .menuStyle(.borderlessButton)

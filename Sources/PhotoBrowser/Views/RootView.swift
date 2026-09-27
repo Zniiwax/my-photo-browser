@@ -81,7 +81,7 @@ struct RootView: View {
                 Spacer()
                 HStack(spacing: 12) {
                     Text(banner.text)
-                        .font(.system(size: 12))
+                        .font(DS.Text.primary)
                         .lineLimit(2)
                     if let actionTitle = banner.actionTitle {
                         Button(actionTitle) {
@@ -89,13 +89,13 @@ struct RootView: View {
                             state.dismissBanner()
                         }
                         .buttonStyle(.link)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(DS.Text.primaryEmphasis)
                     }
                     Button {
                         state.dismissBanner()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(DS.Text.captionEmphasis)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ struct RootView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(DS.Surface.hairline))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 .padding(.bottom, 26)
             }
@@ -113,14 +113,14 @@ struct RootView: View {
     }
 
     private var dropHighlight: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: DS.Radius.large, style: .continuous)
             .strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 3)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Radius.large, style: .continuous)
                     .fill(Color.accentColor.opacity(0.06)))
             .overlay(alignment: .top) {
                 Text("松开以打开这个文件夹（会替换当前文件夹）")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(DS.Text.primaryEmphasis)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule())
@@ -153,7 +153,7 @@ struct ScanningPlaceholderView: View {
             ProgressView()
                 .controlSize(.small)
             Text("正在读取文件夹…")
-                .font(.system(size: 12))
+                .font(DS.Text.primary)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -173,12 +173,12 @@ struct MessageStateView: View {
             Spacer()
             VStack(spacing: 14) {
                 Image(systemName: symbol)
-                    .font(.system(size: 38, weight: .light))
+                    .font(DS.Text.illustration)
                     .foregroundStyle(.tertiary)
                 Text(title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(DS.Text.title)
                 Text(message)
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)

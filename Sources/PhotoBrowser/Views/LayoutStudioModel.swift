@@ -307,18 +307,31 @@ final class LayoutStudioModel: ObservableObject {
 
         renderTask = Task { [weak self] in
             guard let self else { return }
-            let loaded = await self.loadSources(for: items)
+            // 只加载这次真正会用到的素材。N:1 排版最多用前 N 张（拼贴是 7 张），
+            // 全选几百张时把全部读进来会直接把内存撑爆。
+            let needed: [MediaItem]
+            if kind.inputRule.perInput {
+                needed = items
+            } else if let limit = kind.inputRule.maximum {
+                needed = Array(items.prefix(limit))
+            } else {
+                needed = items
+            }
+
+            let loaded = await self.loadSources(for: needed)
             guard !Task.isCancelled else { return }
 
-            // N:1 排版里素材顺序是有语义的（第 1 张是底图 / 大图），少一张会让后面
-            // 所有角色错位，只能停下让人先去删掉读不出来的那张。
-            let perInput = kind.inputRule.perInput
-            if loaded.count != items.count && !perInput {
+            // 读不出来的素材一律跳过，剩下的够用就继续 —— 一张坏图不该拖累整个排版。
+            // 只有剩下的不够这个排版用（N:1 有下限）时才停下，让人先去处理。
+            let remaining = loaded.count
+            if remaining < kind.inputRule.minimum {
                 self.isRendering = false
                 self.isPreparing = false
                 self.outputs = []
                 self.plans = []
-                self.status = "有 \(items.count - loaded.count) 张读不出来，先从素材里移除它们。"
+                self.status = remaining == 0
+                    ? "这些照片都读不出来。"
+                    : "有 \(items.count - remaining) 张读不出来，剩下的不够「\(kind.title)」用。"
                 return
             }
 
@@ -355,9 +368,9 @@ final class LayoutStudioModel: ObservableObject {
             self.outputs = result.0
             self.plans = Array(result.1.prefix(result.0.count))
             self.autoColor = result.2
-            // 1:1 排版里读不出来的素材会被跳过，说一声。
-            if loaded.count < items.count {
-                self.status = "有 \(items.count - loaded.count) 张读不出来，这次跳过了。"
+            // 有读不出来的素材就说一声（1:1 排版会跳过它继续出图）。
+            if loaded.count < needed.count {
+                self.status = "有 \(needed.count - loaded.count) 张读不出来，这次跳过了。"
             }
             if self.previewIndex >= self.outputs.count { self.previewIndex = 0 }
         }

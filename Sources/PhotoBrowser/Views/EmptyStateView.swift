@@ -10,15 +10,15 @@ struct EmptyStateView: View {
 
             VStack(spacing: 12) {
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 46, weight: .ultraLight))
+                    .font(DS.Text.illustration)
                     .foregroundStyle(.tertiary)
                     .padding(.bottom, 6)
 
                 Text("把文件夹拖到这里")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(DS.Text.display)
 
                 Text("支持 JPG、PNG、HEIC、RAW 和常见视频格式")
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .foregroundStyle(.secondary)
 
                 Button {
@@ -36,7 +36,7 @@ struct EmptyStateView: View {
                         state.openRecentFolder()
                     } label: {
                         Text("继续上次：\(name)")
-                            .font(.system(size: 12))
+                            .font(DS.Text.primary)
                     }
                     .buttonStyle(.link)
                     .padding(.top, 2)
@@ -46,7 +46,7 @@ struct EmptyStateView: View {
             Spacer()
 
             Text("⌘O 选择文件夹 · 扫描过程不会阻塞浏览")
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .foregroundStyle(.tertiary)
                 .padding(.bottom, 26)
         }

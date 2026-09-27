@@ -13,7 +13,7 @@ struct LayoutPickerList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("排版")
-                .font(.system(size: 11, weight: .semibold))
+                .font(DS.Text.secondaryEmphasis)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
@@ -35,9 +35,9 @@ struct LayoutPickerList: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.title)
-                        .font(.system(size: 12))
+                        .font(DS.Text.primary)
                     Text(kind.subtitle)
-                        .font(.system(size: 10))
+                        .font(DS.Text.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .lineLimit(2)
@@ -45,7 +45,7 @@ struct LayoutPickerList: View {
                 }
                 Spacer(minLength: 0)
                 Text(enabled ? kind.requirementText : "还需 \(shortfall) 张")
-                    .font(.system(size: 10))
+                    .font(DS.Text.caption)
                     .foregroundStyle(enabled ? Color.secondary : Color.orange)
                     .fixedSize()
             }

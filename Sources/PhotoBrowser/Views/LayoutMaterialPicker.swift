@@ -37,7 +37,7 @@ struct LayoutMaterialPicker: View {
     private var header: some View {
         HStack(spacing: 12) {
             Text("添加照片")
-                .font(.system(size: 15, weight: .semibold))
+                .font(DS.Text.title)
 
             TextField("搜索文件名", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -46,7 +46,7 @@ struct LayoutMaterialPicker: View {
             Spacer(minLength: 8)
 
             Text("已选 \(picked.count) 张")
-                .font(.system(size: 12))
+                .font(DS.Text.primary)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
@@ -61,7 +61,7 @@ struct LayoutMaterialPicker: View {
             VStack {
                 Spacer()
                 Text("当前文件夹里没有照片")
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -91,16 +91,16 @@ struct LayoutMaterialPicker: View {
             ZStack(alignment: .topTrailing) {
                 StudioThumbnail(url: item.url, maxPixelSize: 192)
                     .frame(height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                             .strokeBorder(
-                                isPicked ? Color.accentColor : Color.black.opacity(0.08),
+                                isPicked ? Color.accentColor : DS.Surface.hairline,
                                 lineWidth: isPicked ? 2.5 : 0.5))
 
                 if isAdded || isPicked {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(DS.Text.iconLarge)
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, Color.accentColor)
                         .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
@@ -118,7 +118,7 @@ struct LayoutMaterialPicker: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Text(allItems.count == filtered.count ? "" : "筛出 \(filtered.count) / \(allItems.count) 张")
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .foregroundStyle(.secondary)
 
             Spacer(minLength: 8)

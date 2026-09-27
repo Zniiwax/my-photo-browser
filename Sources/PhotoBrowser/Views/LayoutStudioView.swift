@@ -49,9 +49,9 @@ struct LayoutStudioView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.kind.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(DS.Text.title)
                 Text(model.countSummary)
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .foregroundStyle(.secondary)
             }
 
@@ -78,9 +78,9 @@ struct LayoutStudioView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Text("素材")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(DS.Text.secondaryEmphasis)
                 Text("\(model.materials.count)")
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .monospacedDigit()
                 Spacer(minLength: 0)
             }
@@ -91,7 +91,7 @@ struct LayoutStudioView: View {
 
             if let role = model.kind.primaryRoleTitle {
                 Text("第 1 张是\(role)，可拖动调整顺序")
-                    .font(.system(size: 10))
+                    .font(DS.Text.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
@@ -115,7 +115,7 @@ struct LayoutStudioView: View {
                 isPickerPresented = true
             } label: {
                 Label("添加照片", systemImage: "plus")
-                    .font(.system(size: 12))
+                    .font(DS.Text.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -124,34 +124,34 @@ struct LayoutStudioView: View {
             .padding(.vertical, 10)
             .help("从当前文件夹再挑几张进来")
         }
-        .background(Color.primary.opacity(0.02))
+        .background(DS.Surface.panel)
     }
 
     private func materialRow(position: Int, item: MediaItem) -> some View {
         let isPrimary = position == 0 && model.kind.primaryRoleTitle != nil
         return HStack(spacing: 8) {
             Text("\(position + 1)")
-                .font(.system(size: 10, weight: .semibold))
+                .font(DS.Text.captionEmphasis)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 12, alignment: .trailing)
 
             StudioThumbnail(url: item.url, maxPixelSize: 128)
                 .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .strokeBorder(isPrimary ? Color.accentColor : Color.black.opacity(0.08),
+                    RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                        .strokeBorder(isPrimary ? Color.accentColor : DS.Surface.hairline,
                                       lineWidth: isPrimary ? 2 : 0.5))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.fileName)
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if isPrimary, let role = model.kind.primaryRoleTitle {
                     Text(role)
-                        .font(.system(size: 9, weight: .medium))
+                        .font(DS.Text.glyph)
                         .foregroundStyle(Color.accentColor)
                 }
             }
@@ -162,7 +162,7 @@ struct LayoutStudioView: View {
                 Button {
                     model.moveUp(position)
                 } label: {
-                    Image(systemName: "chevron.up").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.up").font(DS.Text.glyph)
                 }
                 .buttonStyle(.plain)
                 .disabled(position == 0)
@@ -170,7 +170,7 @@ struct LayoutStudioView: View {
                 Button {
                     model.moveDown(position)
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.down").font(DS.Text.glyph)
                 }
                 .buttonStyle(.plain)
                 .disabled(position == model.materials.count - 1)
@@ -180,7 +180,7 @@ struct LayoutStudioView: View {
             Button {
                 model.removeMaterial(item.id)
             } label: {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                Image(systemName: "xmark").font(DS.Text.glyph)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -209,10 +209,10 @@ struct LayoutStudioView: View {
                     // 素材不够这个排版：不凑合出图，直接引导补齐。
                     VStack(spacing: 12) {
                         Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 30, weight: .light))
+                            .font(DS.Text.illustration)
                             .foregroundStyle(.secondary)
                         Text("「\(model.kind.title)」需要至少 \(model.rule.minimum) 张，还差 \(model.shortfall) 张")
-                            .font(.system(size: 12))
+                            .font(DS.Text.primary)
                             .foregroundStyle(.secondary)
                         Button("添加照片") { isPickerPresented = true }
                     }
@@ -220,7 +220,7 @@ struct LayoutStudioView: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Text(model.status ?? "出不了图")
-                        .font(.system(size: 12))
+                        .font(DS.Text.primary)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -252,9 +252,9 @@ struct LayoutStudioView: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(height: 54)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                                     .strokeBorder(
-                                        index == model.previewIndex ? Color.accentColor : Color.black.opacity(0.1),
+                                        index == model.previewIndex ? Color.accentColor : DS.Surface.hairline,
                                         lineWidth: index == model.previewIndex ? 2 : 0.5))
                     }
                     .buttonStyle(.plain)
@@ -281,14 +281,14 @@ struct LayoutStudioView: View {
 
             if let status = model.status {
                 Text(status)
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !model.lastExportURLs.isEmpty {
                     Button("在访达中显示") { model.revealExport() }
                         .buttonStyle(.link)
-                        .font(.system(size: 11))
+                        .font(DS.Text.secondary)
                         .help("导出位置：\(model.exportDirectory.path)")
                 }
             }
@@ -345,7 +345,7 @@ struct LayoutStudioView: View {
                             .pickerStyle(.segmented)
 
                             Text(model.canvasSizeText ?? "—")
-                                .font(.system(size: 10))
+                                .font(DS.Text.caption)
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
@@ -363,11 +363,11 @@ struct LayoutStudioView: View {
                             ForEach(Array(model.notes.enumerated()), id: \.offset) { _, note in
                                 HStack(alignment: .top, spacing: 5) {
                                     Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 9))
+                                        .font(DS.Text.glyph)
                                         .foregroundStyle(.orange)
                                         .padding(.top, 2)
                                     Text(note.message)
-                                        .font(.system(size: 11))
+                                        .font(DS.Text.secondary)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -378,7 +378,7 @@ struct LayoutStudioView: View {
             }
             .padding(14)
         }
-        .background(Color.primary.opacity(0.02))
+        .background(DS.Surface.panel)
     }
 
     private func layoutRow(_ kind: LayoutKind) -> some View {
@@ -391,9 +391,9 @@ struct LayoutStudioView: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .font(selected ? DS.Text.primaryEmphasis : DS.Text.primary)
                     Text(kind.subtitle)
-                        .font(.system(size: 10))
+                        .font(DS.Text.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -401,16 +401,16 @@ struct LayoutStudioView: View {
                 Spacer(minLength: 0)
                 if !enabled {
                     Text("还需 \(shortfall) 张")
-                        .font(.system(size: 9, weight: .medium))
+                        .font(DS.Text.glyph)
                         .foregroundStyle(.orange)
                         .fixedSize()
                 } else if selected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(DS.Text.captionEmphasis)
                         .foregroundStyle(Color.accentColor)
                 } else {
                     Text(kind.requirementText)
-                        .font(.system(size: 9))
+                        .font(DS.Text.glyph)
                         .foregroundStyle(.secondary)
                         .fixedSize()
                 }
@@ -419,8 +419,8 @@ struct LayoutStudioView: View {
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04)))
+                RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                    .fill(selected ? DS.Surface.selected : DS.Surface.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -462,27 +462,27 @@ struct LayoutStudioView: View {
     private func colorRow(_ role: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Text(role).font(.system(size: 11))
+                Text(role).font(DS.Text.secondary)
                 Spacer(minLength: 0)
                 Button {
                     isColorPopoverPresented = true
                 } label: {
                     HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                             .fill((model.currentColor ?? .black).swiftUIColor)
                             .frame(width: 15, height: 15)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.2)))
+                                RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                                    .strokeBorder(DS.Surface.border))
                         Text(model.currentColor?.hex ?? "—")
-                            .font(.system(size: 10))
+                            .font(DS.Text.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                         Text(model.colorStateLabel)
-                            .font(.system(size: 9))
+                            .font(DS.Text.glyph)
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(DS.Text.glyph)
                             .foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
@@ -523,7 +523,7 @@ struct LayoutStudioView: View {
             Divider()
 
             Text("同族色")
-                .font(.system(size: 10, weight: .semibold))
+                .font(DS.Text.captionEmphasis)
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 ForEach(Array((model.autoColor?.familyVariants ?? []).enumerated()), id: \.offset) { _, color in
@@ -532,13 +532,13 @@ struct LayoutStudioView: View {
                         model.setFixedColor(color)
                         isColorPopoverPresented = false
                     } label: {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                             .fill(color.swiftUIColor)
                             .frame(width: 26, height: 26)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                                     .strokeBorder(
-                                        isCurrent ? Color.accentColor : Color.primary.opacity(0.15),
+                                        isCurrent ? Color.accentColor : DS.Surface.border,
                                         lineWidth: isCurrent ? 2 : 0.5))
                     }
                     .buttonStyle(.plain)
@@ -554,7 +554,7 @@ struct LayoutStudioView: View {
                     get: { (model.options.fixedColor ?? model.currentColor ?? .black).swiftUIColor },
                     set: { model.setFixedColor(LayoutColor($0)) }),
                 supportsOpacity: false)
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
         }
         .padding(12)
         .frame(width: 236)
@@ -563,13 +563,13 @@ struct LayoutStudioView: View {
     private func pickerRow(icon: String, title: String, selected: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon)
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .frame(width: 14)
-            Text(title).font(.system(size: 11))
+            Text(title).font(DS.Text.secondary)
             Spacer(minLength: 0)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(DS.Text.captionEmphasis)
                     .foregroundStyle(Color.accentColor)
             }
         }
@@ -597,7 +597,7 @@ struct LayoutStudioView: View {
 
                 VStack(spacing: 8) {
                     Text("在照片上点一下取色")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(DS.Text.secondaryEmphasis)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(.regularMaterial, in: Capsule())
@@ -605,7 +605,7 @@ struct LayoutStudioView: View {
 
                     Button("取消") { model.cancelPickingColor() }
                         .buttonStyle(.link)
-                        .font(.system(size: 11))
+                        .font(DS.Text.secondary)
                 }
             }
         }
@@ -642,7 +642,7 @@ struct LayoutStudioView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(DS.Text.secondaryEmphasis)
                 .foregroundStyle(.secondary)
             content()
         }
@@ -656,10 +656,10 @@ struct LayoutStudioView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(title).font(.system(size: 11))
+                Text(title).font(DS.Text.secondary)
                 Spacer()
                 Text(format(Double(value.wrappedValue)))
-                    .font(.system(size: 10))
+                    .font(DS.Text.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -673,12 +673,12 @@ struct LayoutStudioView: View {
         range: ClosedRange<Int>
     ) -> some View {
         HStack {
-            Text(title).font(.system(size: 11))
+            Text(title).font(DS.Text.secondary)
             Spacer()
             Stepper("", value: value, in: range)
                 .labelsHidden()
             Text("\(value.wrappedValue)")
-                .font(.system(size: 10))
+                .font(DS.Text.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 16, alignment: .trailing)

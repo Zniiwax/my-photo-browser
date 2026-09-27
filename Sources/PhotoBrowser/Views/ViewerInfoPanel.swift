@@ -14,7 +14,7 @@ struct ViewerInfoPanel: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let summary = details?.summaryText {
                     Text(summary)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(DS.Text.primaryEmphasis)
                         .foregroundStyle(.white.opacity(0.92))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 2)
@@ -23,7 +23,7 @@ struct ViewerInfoPanel: View {
                 ForEach(sections) { section in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(section.title)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(DS.Text.captionEmphasis)
                             .foregroundStyle(.white.opacity(0.4))
                             .textCase(.uppercase)
                             .tracking(0.6)
@@ -37,13 +37,13 @@ struct ViewerInfoPanel: View {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small).scaleEffect(0.7)
                         Text("正在读取元数据…")
-                            .font(.system(size: 11))
+                            .font(DS.Text.secondary)
                             .foregroundStyle(.white.opacity(0.45))
                     }
                     .padding(.top, 2)
                 } else if sections.isEmpty {
                     Text("这张文件没有可用的元数据")
-                        .font(.system(size: 11))
+                        .font(DS.Text.secondary)
                         .foregroundStyle(.white.opacity(0.45))
                 }
             }
@@ -209,11 +209,11 @@ private struct InfoRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .foregroundStyle(.white.opacity(0.45))
                 .frame(width: 62, alignment: .leading)
             Text(value)
-                .font(.system(size: 11))
+                .font(DS.Text.secondary)
                 .foregroundStyle(.white.opacity(0.88))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

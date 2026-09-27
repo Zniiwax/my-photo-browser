@@ -52,7 +52,7 @@ private struct ViewerThumbnailRow: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Color.white.opacity(0.05))
+            Rectangle().fill(DS.OnDark.circle)
 
             if let image {
                 Image(decorative: image, scale: 1)
@@ -60,7 +60,7 @@ private struct ViewerThumbnailRow: View {
                     .aspectRatio(contentMode: .fit)
             } else {
                 Image(systemName: item.kind.isVideo ? "video" : "photo")
-                    .font(.system(size: 14))
+                    .font(DS.Text.icon)
                     .foregroundStyle(.white.opacity(0.25))
             }
 
@@ -76,9 +76,9 @@ private struct ViewerThumbnailRow: View {
             }
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                 .strokeBorder(
                     isCurrent ? Color.accentColor : Color.white.opacity(hovering ? 0.22 : 0.08),
                     lineWidth: isCurrent ? 2 : 1))

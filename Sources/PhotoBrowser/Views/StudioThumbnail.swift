@@ -14,7 +14,7 @@ struct StudioThumbnail: View {
         // 于是只固定高度的场合（选择器的方格）图片会横向溢出、和邻居重叠。
         // Rectangle 决定尺寸，图片作为 overlay 再裁掉多余部分。
         Rectangle()
-            .fill(Color.primary.opacity(0.06))
+            .fill(DS.Surface.card)
             .overlay {
                 if let image {
                     Image(decorative: image, scale: 1)

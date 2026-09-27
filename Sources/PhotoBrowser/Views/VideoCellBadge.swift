@@ -8,10 +8,10 @@ struct VideoBadge: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "play.fill")
-                .font(.system(size: 8))
+                .font(DS.Text.glyph)
             if let duration = item.durationText {
                 Text(duration)
-                    .font(.system(size: 9, weight: .medium))
+                    .font(DS.Text.glyph)
                     .monospacedDigit()
             }
         }

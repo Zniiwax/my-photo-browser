@@ -38,11 +38,11 @@ struct ZoomableImageView: View {
         } else if model.loadFailed {
             VStack(spacing: 10) {
                 Image(systemName: "photo.badge.exclamationmark")
-                    .font(.system(size: 34, weight: .light))
+                    .font(DS.Text.illustration)
                 Text("无法打开这个文件")
-                    .font(.system(size: 13))
+                    .font(DS.Text.primary)
                 Text(item.fileName)
-                    .font(.system(size: 11))
+                    .font(DS.Text.secondary)
                     .foregroundStyle(.white.opacity(0.5))
             }
             .foregroundStyle(.white.opacity(0.78))
