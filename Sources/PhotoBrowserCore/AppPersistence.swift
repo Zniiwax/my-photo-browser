@@ -1,0 +1,147 @@
+import Foundation
+
+/// 浏览位置与偏好持久化。
+///
+/// 只记录：最近打开的文件夹、最后查看的照片、瀑布流滚动位置、显示/排序偏好。
+/// 不建立自建缩略图缓存，也绝不写入用户的照片目录。
+public final class AppPersistence {
+    public static let shared = AppPersistence()
+
+    private enum Key {
+        static let recentFolderPath = "recentFolderPath"
+        static let recentFolderName = "recentFolderName"
+        static let recentFolderBookmark = "recentFolderBookmark"
+        static let lastViewedItemPath = "lastViewedItemPath"
+        static let lastScrollOffset = "lastScrollOffset"
+        static let lastScrollItemPath = "lastScrollItemPath"
+        static let scrollFolderPath = "scrollFolderPath"
+        static let showVideos = "showVideos"
+        static let sortMode = "sortMode"
+    }
+
+    public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    // MARK: - 最近文件夹
+
+    public var recentFolderPath: String? {
+        get { defaults.string(forKey: Key.recentFolderPath) }
+        set { defaults.set(newValue, forKey: Key.recentFolderPath) }
+    }
+
+    public var recentFolderName: String? {
+        get { defaults.string(forKey: Key.recentFolderName) }
+        set { defaults.set(newValue, forKey: Key.recentFolderName) }
+    }
+
+    public var recentFolderBookmark: Data? {
+        get { defaults.data(forKey: Key.recentFolderBookmark) }
+        set { defaults.set(newValue, forKey: Key.recentFolderBookmark) }
+    }
+
+    /// 记录最近打开的文件夹（同时保存书签与路径，书签失效时用路径兜底）。
+    public func store(folder: URL) {
+        recentFolderPath = folder.path
+        recentFolderName = folder.lastPathComponent
+
+        var bookmark = try? folder.bookmarkData(
+            options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil)
+        if bookmark == nil {
+            bookmark = try? folder.bookmarkData(
+                options: [.minimalBookmark],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil)
+        }
+        recentFolderBookmark = bookmark
+    }
+
+    /// 解析最近文件夹；书签不可用时回退到路径，仍然不存在则返回 nil。
+    public func resolvedRecentFolder() -> URL? {
+        if let data = recentFolderBookmark {
+            var stale = false
+            if let url = try? URL(
+                resolvingBookmarkData: data,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale) {
+                if isUsableFolder(url) { return url }
+            }
+            if let url = try? URL(
+                resolvingBookmarkData: data,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale) {
+                if isUsableFolder(url) { return url }
+            }
+        }
+
+        if let path = recentFolderPath {
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            if isUsableFolder(url) { return url }
+        }
+        return nil
+    }
+
+    public func clearRecentFolder() {
+        recentFolderPath = nil
+        recentFolderName = nil
+        recentFolderBookmark = nil
+        lastViewedItemPath = nil
+        lastScrollItemPath = nil
+        scrollFolderPath = nil
+        lastScrollOffset = 0
+    }
+
+    public func isUsableFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return false }
+        return FileManager.default.isReadableFile(atPath: url.path)
+    }
+
+    // MARK: - 浏览位置
+
+    public var lastViewedItemPath: String? {
+        get { defaults.string(forKey: Key.lastViewedItemPath) }
+        set { defaults.set(newValue, forKey: Key.lastViewedItemPath) }
+    }
+
+    public var lastScrollOffset: Double {
+        get { defaults.double(forKey: Key.lastScrollOffset) }
+        set { defaults.set(newValue, forKey: Key.lastScrollOffset) }
+    }
+
+    /// 上次位于瀑布流顶部的照片（路径）。
+    public var lastScrollItemPath: String? {
+        get { defaults.string(forKey: Key.lastScrollItemPath) }
+        set { defaults.set(newValue, forKey: Key.lastScrollItemPath) }
+    }
+
+    /// 上面两个位置记录所属的文件夹，避免换文件夹后错误恢复。
+    public var scrollFolderPath: String? {
+        get { defaults.string(forKey: Key.scrollFolderPath) }
+        set { defaults.set(newValue, forKey: Key.scrollFolderPath) }
+    }
+
+    // MARK: - 偏好
+
+    public var showVideos: Bool {
+        get {
+            if defaults.object(forKey: Key.showVideos) == nil { return true }
+            return defaults.bool(forKey: Key.showVideos)
+        }
+        set { defaults.set(newValue, forKey: Key.showVideos) }
+    }
+
+    public var sortMode: String {
+        get { defaults.string(forKey: Key.sortMode) ?? "fileName" }
+        set { defaults.set(newValue, forKey: Key.sortMode) }
+    }
+}

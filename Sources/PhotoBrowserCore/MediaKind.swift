@@ -1,0 +1,45 @@
+import Foundation
+
+/// 媒体类型：普通照片 / RAW / 视频。
+public enum MediaKind: String, Codable, Sendable, CaseIterable {
+    case photo
+    case raw
+    case video
+
+    public var isVideo: Bool { self == .video }
+    public var isStill: Bool { !isVideo }
+
+    /// 用于 Hover / 查看器的短标签。
+    public var badgeText: String {
+        switch self {
+        case .photo: return ""
+        case .raw: return "RAW"
+        case .video: return "视频"
+        }
+    }
+}
+
+/// 媒体数量统计。
+public struct MediaCounts: Sendable, Equatable {
+    public var photo: Int
+    public var raw: Int
+    public var video: Int
+
+    public init(photo: Int = 0, raw: Int = 0, video: Int = 0) {
+        self.photo = photo
+        self.raw = raw
+        self.video = video
+    }
+
+    /// 静态照片总数（含 RAW）。
+    public var stillCount: Int { photo + raw }
+    public var total: Int { photo + raw + video }
+
+    public mutating func add(_ kind: MediaKind) {
+        switch kind {
+        case .photo: photo += 1
+        case .raw: raw += 1
+        case .video: video += 1
+        }
+    }
+}

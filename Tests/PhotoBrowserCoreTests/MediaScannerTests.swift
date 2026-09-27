@@ -1,0 +1,107 @@
+import XCTest
+@testable import PhotoBrowserCore
+
+final class MediaScannerTests: XCTestCase {
+
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = try TestSupport.makeTempDirectory()
+    }
+
+    override func tearDownWithError() throws {
+        if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private func collect(_ stream: AsyncStream<ScanEvent>) async -> (items: [MediaItem], summary: ScanSummary?, issues: [ScanIssue], failures: [String]) {
+        var items: [MediaItem] = []
+        var summary: ScanSummary?
+        var issues: [ScanIssue] = []
+        var failures: [String] = []
+        for await event in stream {
+            switch event {
+            case .batch(let batch): items.append(contentsOf: batch)
+            case .issue(let issue): issues.append(issue)
+            case .failed(let message): failures.append(message)
+            case .finished(let value): summary = value
+            }
+        }
+        return (items, summary, issues, failures)
+    }
+
+    func testRecursiveScanFindsSupportedFilesOnly() async throws {
+        // 顶层：2 张图片 + 1 个视频 + 1 个不支持文件
+        try TestSupport.writeImage(to: root.appendingPathComponent("a1.png"), width: 400, height: 300)
+        try TestSupport.writeImage(to: root.appendingPathComponent("a2.jpg"), width: 300, height: 400, type: .jpeg)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("note.txt").path, contents: Data("x".utf8))
+        FileManager.default.createFile(atPath: root.appendingPathComponent("clip.mov").path, contents: Data("not-a-real-video".utf8))
+        FileManager.default.createFile(atPath: root.appendingPathComponent(".hidden.jpg").path, contents: Data("x".utf8))
+
+        // 子目录：1 个 RAW 扩展名文件
+        let sub = root.appendingPathComponent("Raw", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: sub.appendingPathComponent("b1.arw").path, contents: Data("x".utf8))
+
+        let deeper = sub.appendingPathComponent("Nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: deeper, withIntermediateDirectories: true)
+        try TestSupport.writeImage(to: deeper.appendingPathComponent("c1.heic"), width: 200, height: 200, type: .heic)
+
+        let scanner = MediaScanner(includeVideos: true, batchSize: 2)
+        let result = await collect(scanner.scan(folder: root))
+
+        // a1.png + a2.jpg + clip.mov + Raw/b1.arw + Raw/Nested/c1.heic
+        XCTAssertEqual(result.items.count, 5, "应递归找到 5 个受支持的媒体文件")
+        XCTAssertEqual(result.summary?.counts.photo, 3)
+        XCTAssertEqual(result.summary?.counts.raw, 1)
+        XCTAssertEqual(result.summary?.counts.video, 1)
+        XCTAssertEqual(result.summary?.counts.total, 5)
+        XCTAssertTrue(result.failures.isEmpty)
+
+        let names = result.items.map(\.fileName)
+        XCTAssertFalse(names.contains(".hidden.jpg"), "隐藏文件应被跳过")
+        XCTAssertFalse(names.contains("note.txt"), "不支持的类型应被跳过")
+        // 目录内自然顺序：a1.png 在 a2.jpg 之前
+        XCTAssertEqual(names.first, "a1.png")
+    }
+
+    func testIncludeVideosFalseSkipsVideos() async throws {
+        try TestSupport.writeImage(to: root.appendingPathComponent("a1.png"), width: 100, height: 100)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("clip.mp4").path, contents: Data("x".utf8))
+
+        let scanner = MediaScanner(includeVideos: false)
+        let result = await collect(scanner.scan(folder: root))
+
+        XCTAssertEqual(result.items.count, 1)
+        XCTAssertEqual(result.summary?.counts.video, 0)
+    }
+
+    func testEmptyFolderReportsZero() async throws {
+        let scanner = MediaScanner()
+        let result = await collect(scanner.scan(folder: root))
+        XCTAssertTrue(result.items.isEmpty)
+        XCTAssertEqual(result.summary?.counts.total, 0)
+        XCTAssertEqual(result.summary?.counts.stillCount, 0)
+    }
+
+    func testMissingFolderReportsFailure() async throws {
+        let missing = root.appendingPathComponent("not-here", isDirectory: true)
+        let scanner = MediaScanner()
+        let result = await collect(scanner.scan(folder: missing))
+        XCTAssertFalse(result.failures.isEmpty, "不存在的文件夹应当给出明确失败提示")
+    }
+
+    func testBatchSizeRespected() async throws {
+        for index in 0..<10 {
+            try TestSupport.writeImage(
+                to: root.appendingPathComponent("img_\(index).png"), width: 60, height: 60)
+        }
+        let scanner = MediaScanner(batchSize: 3)
+
+        var batches: [[MediaItem]] = []
+        for await event in scanner.scan(folder: root) {
+            if case .batch(let batch) = event { batches.append(batch) }
+        }
+        XCTAssertEqual(batches.count, 4, "10 个文件按 3 个一批应当产出 4 批")
+        XCTAssertTrue(batches.dropLast().allSatisfy { $0.count == 3 })
+    }
+}

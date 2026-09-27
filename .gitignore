@@ -1,0 +1,18 @@
+# 构建产物
+.build/
+Dist/
+*.o
+*.dSYM
+
+# Swift Package Manager
+.swiftpm/
+
+# 由脚本重新生成的图标产物（iconset 帧、预览母图、classic 版本）
+Resources/AppIcon.iconset/
+Resources/AppIcon-1024.png
+Resources/AppIcon-classic-1024.png
+Resources/AppIcon-classic.icns
+
+# macOS
+.DS_Store
+._*

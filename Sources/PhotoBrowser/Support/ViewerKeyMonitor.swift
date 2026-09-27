@@ -1,0 +1,118 @@
+import AppKit
+
+/// 查看器键盘与滚轮事件。
+///
+/// 使用局部事件监听（而不是焦点绑定），保证在沉浸式查看时
+/// 无论焦点在哪里都能响应 ESC / ← / → / 空格 / 缩放等操作。
+@MainActor
+final class ViewerKeyMonitor {
+    var onClose: (() -> Void)?
+    var onNext: (() -> Void)?
+    var onPrevious: (() -> Void)?
+    var onTogglePlay: (() -> Void)?
+    var onZoomIn: (() -> Void)?
+    var onZoomOut: (() -> Void)?
+    var onFit: (() -> Void)?
+    var onActualSize: (() -> Void)?
+    var onFullScreen: (() -> Void)?
+    var onScrollZoom: ((CGFloat) -> Void)?
+    var onSwipe: ((Bool) -> Void)?
+
+    private var keyMonitor: Any?
+    private var scrollMonitor: Any?
+    private var swipeAccumulator: CGFloat = 0
+    private var lastSwipeTime: TimeInterval = 0
+
+    func start() {
+        stop()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleKey(event) ? nil : event
+        }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScroll(event) ? nil : event
+        }
+    }
+
+    func stop() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        keyMonitor = nil
+        scrollMonitor = nil
+    }
+
+    deinit {
+        // AppKit 的移除操作只在主线程执行；其他情况交给 stop() 处理。
+        if Thread.isMainThread {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        }
+    }
+
+    // MARK: - 键盘
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        // 系统级组合键交还系统处理。
+        if event.modifierFlags.contains(.command) { return false }
+
+        switch event.keyCode {
+        case 53: onClose?(); return true                 // ESC
+        case 123: onPrevious?(); return true             // ←
+        case 124: onNext?(); return true                 // →
+        case 49: onTogglePlay?(); return true            // 空格
+        case 3: onFullScreen?(); return true             // F
+        case 29: onFit?(); return true                   // 0
+        case 18: onActualSize?(); return true            // 1
+        case 24, 69: onZoomIn?(); return true            // = / 小键盘 +
+        case 27, 78: onZoomOut?(); return true           // - / 小键盘 -
+        default: break
+        }
+
+        guard let characters = event.charactersIgnoringModifiers, !characters.isEmpty else {
+            return false
+        }
+        switch characters {
+        case "+": onZoomIn?(); return true
+        case "-", "_": onZoomOut?(); return true
+        case "0": onFit?(); return true
+        case "1": onActualSize?(); return true
+        case "f", "F": onFullScreen?(); return true
+        default: return false
+        }
+    }
+
+    // MARK: - 滚轮 / 触控板
+
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        let deltaX = event.scrollingDeltaX
+        let deltaY = event.scrollingDeltaY
+
+        // 触控板横向滑动 → 上一张 / 下一张
+        if event.hasPreciseScrollingDeltas,
+           abs(deltaX) > abs(deltaY) * 1.6,
+           abs(deltaX) > 0.5 {
+            swipeAccumulator += deltaX
+            let now = Date().timeIntervalSince1970
+            if abs(swipeAccumulator) > 110, now - lastSwipeTime > 0.3 {
+                onSwipe?(swipeAccumulator > 0)
+                lastSwipeTime = now
+                swipeAccumulator = 0
+            }
+            if event.phase == .ended || event.momentumPhase == .ended || event.phase == .cancelled {
+                swipeAccumulator = 0
+            }
+            return true
+        }
+
+        // 纵向滚轮 → 缩放
+        if abs(deltaY) > 0.01 {
+            let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.004 : 0.12
+            onScrollZoom?(deltaY * sensitivity)
+            swipeAccumulator = 0
+            return true
+        }
+
+        return false
+    }
+}

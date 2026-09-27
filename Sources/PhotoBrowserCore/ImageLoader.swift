@@ -1,0 +1,49 @@
+import Foundation
+import ImageIO
+import CoreGraphics
+
+/// 查看器使用的高质量图像加载（按需降采样，避免一次解码上百 MB）。
+public enum ImageLoader {
+    /// 长边上限：足够 100% 查看细节，同时控制内存占用。
+    public static let defaultMaxPixelSize = 6144
+
+    /// 最近查看过的几张原图，让上一张/下一张切换是瞬时的。
+    private static let cache: NSCache<NSString, CGImageBox> = {
+        let cache = NSCache<NSString, CGImageBox>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    public static func cachedImage(url: URL) -> CGImage? {
+        cache.object(forKey: url.path as NSString)?.image
+    }
+
+    public static func loadImage(url: URL, maxPixelSize: Int = defaultMaxPixelSize) async -> CGImage? {
+        if let cached = cachedImage(url: url) { return cached }
+        let image = await Task.detached(priority: .userInitiated) {
+            loadImageSync(url: url, maxPixelSize: maxPixelSize)
+        }.value
+        if let image {
+            cache.setObject(CGImageBox(image), forKey: url.path as NSString)
+        }
+        return image
+    }
+
+    public static func loadImageSync(url: URL, maxPixelSize: Int = defaultMaxPixelSize) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize)
+        ]
+        if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return image
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+}
