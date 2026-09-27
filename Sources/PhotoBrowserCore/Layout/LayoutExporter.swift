@@ -131,3 +131,37 @@ public enum ExportDirectory {
     /// 导出目录在「下载」里的文件夹名。
     public static let folderName = "PhotoBrowser 导出"
 }
+
+/// 「在访达中显示」应该指向哪儿。
+///
+/// 有个坑：把**不存在的路径**交给 `activateFileViewerSelecting`，Finder 不报错，
+/// 而是静默打开某个上级目录（实测会跳到「图片」），看起来就像点错了地方。
+/// 所以这里先把各种情况判清楚，再由调用方决定怎么呈现。
+public enum ExportReveal {
+
+    public enum Target: Equatable {
+        /// 在访达里选中这个文件。
+        case selectFile(URL)
+        /// 打开这个目录。
+        case openDirectory(URL)
+        /// 路径已经不存在了，附上原路径供提示用。
+        case missing(String)
+    }
+
+    public static func target(
+        files: [URL],
+        directory: URL,
+        fileManager: FileManager = .default
+    ) -> Target {
+        // 只有一个成品时才值得在访达里选中它；批量导出打开目录更合理
+        //（选中最后一个文件没有意义）。
+        if files.count == 1, let file = files.first,
+           fileManager.fileExists(atPath: file.path) {
+            return .selectFile(file)
+        }
+        if fileManager.fileExists(atPath: directory.path) {
+            return .openDirectory(directory)
+        }
+        return .missing(directory.path)
+    }
+}

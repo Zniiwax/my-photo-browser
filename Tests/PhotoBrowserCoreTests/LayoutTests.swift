@@ -434,6 +434,52 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(second.lastPathComponent.contains("-2"))
     }
 
+    // MARK: - 「在访达中显示」
+
+    func testRevealSelectsSingleExistingFile() throws {
+        let directory = try TestSupport.makeTempDirectory(name: "reveal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("a.png")
+        try Data("x".utf8).write(to: file)
+
+        XCTAssertEqual(
+            ExportReveal.target(files: [file], directory: directory),
+            .selectFile(file))
+    }
+
+    func testRevealOpensDirectoryForBatchExport() throws {
+        let directory = try TestSupport.makeTempDirectory(name: "reveal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ["a.png", "b.png"].map { directory.appendingPathComponent($0) }
+        for file in files { try Data("x".utf8).write(to: file) }
+
+        // 批量导出时选中最后一个文件没有意义，打开目录更合理。
+        XCTAssertEqual(
+            ExportReveal.target(files: files, directory: directory),
+            .openDirectory(directory))
+    }
+
+    func testRevealFallsBackToDirectoryWhenFileIsGone() throws {
+        let directory = try TestSupport.makeTempDirectory(name: "reveal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let missing = directory.appendingPathComponent("deleted.png")
+
+        XCTAssertEqual(
+            ExportReveal.target(files: [missing], directory: directory),
+            .openDirectory(directory))
+    }
+
+    /// 这是实际踩到的坑：文件被清理掉之后，直接把不存在的路径丢给 Finder，
+    /// 它会静默打开某个上级目录（实测跳到了「图片」）。所以这里必须报 missing。
+    func testRevealReportsMissingWhenNothingExists() {
+        let gone = URL(fileURLWithPath: "/tmp/PhotoBrowserRevealGone-\(UUID().uuidString)")
+        let directory = gone.appendingPathComponent("导出")
+
+        XCTAssertEqual(
+            ExportReveal.target(files: [directory.appendingPathComponent("a.png")], directory: directory),
+            .missing(directory.path))
+    }
+
     func testPNGDataIsValid() throws {
         let image = solidImage(width: 40, height: 24)
         let data = try XCTUnwrap(LayoutExporter.pngData(image))

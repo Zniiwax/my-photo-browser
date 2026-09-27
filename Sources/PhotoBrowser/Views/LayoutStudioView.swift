@@ -281,10 +281,11 @@ struct LayoutStudioView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if model.lastExportURL != nil {
+                if !model.lastExportURLs.isEmpty {
                     Button("在访达中显示") { model.revealExport() }
                         .buttonStyle(.link)
                         .font(.system(size: 11))
+                        .help("导出位置：\(model.exportDirectory.path)")
                 }
             }
 

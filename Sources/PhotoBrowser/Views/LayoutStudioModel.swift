@@ -22,7 +22,8 @@ final class LayoutStudioModel: ObservableObject {
     @Published private(set) var isRendering = false
     @Published private(set) var isPreparing = true
     @Published var status: String?
-    @Published var lastExportURL: URL?
+    /// 最近一次导出的成品（批量导出时是全部）。
+    @Published private(set) var lastExportURLs: [URL] = []
 
     private var sourceCache: [String: CGImage] = [:]
     private var renderTask: Task<Void, Never>?
@@ -288,7 +289,7 @@ final class LayoutStudioModel: ObservableObject {
                     name: kind.title,
                     index: number))
             }
-            lastExportURL = written.last
+            lastExportURLs = written
             status = written.count == 1
                 ? "已导出 \(written[0].lastPathComponent)"
                 : "已导出 \(written.count) 张到「\(exportDirectory.lastPathComponent)」"
@@ -298,10 +299,11 @@ final class LayoutStudioModel: ObservableObject {
     }
 
     func revealExport() {
-        guard let lastExportURL else {
-            NSWorkspace.shared.activateFileViewerSelecting([exportDirectory])
-            return
+        switch ExportReveal.target(files: lastExportURLs, directory: exportDirectory) {
+        case .selectFile(let url), .openDirectory(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .missing(let path):
+            status = "导出目录已经不在了：\(path)"
         }
-        NSWorkspace.shared.activateFileViewerSelecting([lastExportURL])
     }
 }
