@@ -116,7 +116,7 @@ struct RootView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color.accentColor.opacity(0.06)))
             .overlay(alignment: .top) {
-                Text("松开以打开这个文件夹")
+                Text("松开以打开这个文件夹（会替换当前文件夹）")
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)

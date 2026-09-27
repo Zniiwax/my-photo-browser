@@ -16,8 +16,8 @@ struct WindowConfigurator: NSViewRepresentable {
 
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
-        if window.title != "摄影文件夹浏览器" {
-            window.title = "摄影文件夹浏览器"
+        if window.title != "Photo Browser" {
+            window.title = "Photo Browser"
         }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
