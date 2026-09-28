@@ -13,20 +13,37 @@ final class MediaScannerTests: XCTestCase {
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    private func collect(_ stream: AsyncStream<ScanEvent>) async -> (items: [MediaItem], summary: ScanSummary?, issues: [ScanIssue], failures: [String]) {
+    private func collect(_ stream: AsyncStream<ScanEvent>) async -> (items: [MediaItem], summary: ScanSummary?, issues: [ScanIssue], failures: [String], folders: [String]) {
         var items: [MediaItem] = []
         var summary: ScanSummary?
         var issues: [ScanIssue] = []
         var failures: [String] = []
+        var folders: [String] = []
         for await event in stream {
             switch event {
             case .batch(let batch): items.append(contentsOf: batch)
+            case .folders(let paths): folders.append(contentsOf: paths)
             case .issue(let issue): issues.append(issue)
             case .failed(let message): failures.append(message)
             case .finished(let value): summary = value
             }
         }
-        return (items, summary, issues, failures)
+        return (items, summary, issues, failures, folders)
+    }
+
+    /// 侧栏的目录结构靠 `folders` 事件：空文件夹也得报上来。
+    func testScanReportsFoldersIncludingEmptyOnes() async throws {
+        try TestSupport.writeImage(to: root.appendingPathComponent("a1.png"), width: 50, height: 50)
+        let empty = root.appendingPathComponent("空目录", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let nested = empty.appendingPathComponent("再深一层", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+
+        let result = await collect(MediaScanner(includeVideos: true).scan(folder: root))
+
+        XCTAssertEqual(Set(result.folders), Set([
+            root.path, empty.path, nested.path
+        ]))
     }
 
     func testRecursiveScanFindsSupportedFilesOnly() async throws {

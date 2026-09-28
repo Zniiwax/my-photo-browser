@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @ObservedObject var state: AppState
+    @State private var gridKeys = GridKeyMonitor()
 
     var body: some View {
         ZStack {
@@ -22,6 +23,12 @@ struct RootView: View {
                     .zIndex(1)
             }
 
+            if let item = state.quickLookItem {
+                QuickLookOverlay(state: state, item: item)
+                    .transition(.opacity)
+                    .zIndex(2)
+            }
+
             bannerLayer
         }
         .frame(minWidth: 660, minHeight: 480)
@@ -39,9 +46,38 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: state.currentViewerItem?.id)
         .onAppear {
             state.onAppear()
+            wireGridKeys()
+            gridKeys.start()
         }
+        .onDisappear { gridKeys.stop() }
         .sheet(item: $state.layoutStudio) { request in
             LayoutStudioView(state: state, request: request)
+        }
+    }
+
+    /// 网格键盘接线。
+    ///
+    /// 这个监听一直挂着，靠 `isActive` 决定当下该不该接管 —— 查看器、排版面板、
+    /// 输入框里打字时都放行，否则会出现「在面板里敲空格，后面的网格跟着动」。
+    private func wireGridKeys() {
+        gridKeys.isActive = { [weak state] in
+            guard let state else { return false }
+            return state.phase == .gallery
+                && state.currentViewerItem == nil
+                && state.layoutStudio == nil
+                && state.displayItems.isEmpty == false
+        }
+        gridKeys.hasOverlay = { [weak state] in state?.quickLookItem != nil }
+        gridKeys.columnCount = { [weak state] in state?.gridColumnCount ?? 1 }
+        gridKeys.onMove = { [weak state] offset in state?.moveSelection(by: offset) }
+        gridKeys.onOpen = { [weak state] in
+            guard let id = state?.focusedItem?.id else { return }
+            state?.openViewer(itemID: id)
+        }
+        gridKeys.onQuickLook = { [weak state] in state?.toggleQuickLook() }
+        gridKeys.onCancel = { [weak state] in
+            guard let state else { return }
+            if state.quickLookItem != nil { state.closeQuickLook() } else { state.clearSelection() }
         }
     }
 
@@ -52,10 +88,26 @@ struct RootView: View {
             EmptyStateView(state: state)
         case .scanning, .gallery:
             // 保持同一个分支，避免扫描结束切到 .gallery 时照片墙被重建。
-            if state.displayItems.isEmpty && state.isScanning {
-                ScanningPlaceholderView()
-            } else {
-                GalleryView(state: state)
+            HStack(spacing: 0) {
+                if state.showSidebar {
+                    WorkspaceSidebar(state: state)
+                    Divider()
+                }
+                Group {
+                    if state.displayItems.isEmpty && state.isScanning {
+                        ScanningPlaceholderView()
+                    } else if state.displayItems.isEmpty {
+                        filteredEmptyState
+                    } else {
+                        GalleryView(state: state)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if state.showInspector {
+                    Divider()
+                    InspectorPanel(state: state)
+                }
             }
         case .emptyFolder:
             MessageStateView(
@@ -73,6 +125,31 @@ struct RootView: View {
                 message: message,
                 primaryTitle: "重新选择文件夹",
                 primaryAction: { state.chooseFolder() })
+        }
+    }
+
+    /// 这个文件夹里有东西，但被筛没了。
+    ///
+    /// 最典型的一种：整个文件夹只有视频，而「显示视频」是关的 —— 光看网格像是个空文件夹，
+    /// 所以这里要说清楚是「被藏起来了」，并给一个一步就能看到的出口。
+    @ViewBuilder
+    private var filteredEmptyState: some View {
+        if state.hiddenVideoCount > 0 {
+            MessageStateView(
+                state: state,
+                symbol: "film.stack",
+                title: "这里只有视频",
+                message: "这个文件夹里有 \(state.hiddenVideoCount) 个视频，当前被「显示视频」开关挡住了。",
+                primaryTitle: "显示视频",
+                primaryAction: { state.showVideos = true })
+        } else {
+            MessageStateView(
+                state: state,
+                symbol: "photo.on.rectangle",
+                title: "这个文件夹里没有素材",
+                message: "「\(state.selectedPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")」下面暂时没有照片或视频。",
+                primaryTitle: "回到全部素材",
+                primaryAction: { state.selectPath(nil) })
         }
     }
 

@@ -35,7 +35,10 @@ struct EmptyStateView: View {
                     Button {
                         state.openRecentFolder()
                     } label: {
-                        Text("继续上次：\(name)")
+                        // 上次可能是好几个文件夹的工作区。
+                        Text(state.recentWorkspaceCount > 1
+                             ? "继续上次工作区（\(state.recentWorkspaceCount) 个文件夹）"
+                             : "继续上次：\(name)")
                             .font(DS.Text.primary)
                     }
                     .buttonStyle(.link)

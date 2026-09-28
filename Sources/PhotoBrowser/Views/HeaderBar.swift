@@ -23,11 +23,33 @@ struct HeaderBar: View {
                     .frame(width: 16, height: 16)
             }
 
-            if state.folderURL != nil {
+            // 工作区栏的开关。窄窗口下把左栏收起来，网格能多出两列。
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { state.showSidebar.toggle() }
+            } label: {
+                Image(systemName: "sidebar.leading")
+                    .font(DS.Text.iconLarge)
+                    .foregroundStyle(state.showSidebar ? Color.primary : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(state.showSidebar ? "收起工作区栏（⌘⌥S）" : "显示工作区栏（⌘⌥S）")
+
+            // 右栏检视器的开关。
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { state.showInspector.toggle() }
+            } label: {
+                Image(systemName: "sidebar.right")
+                    .font(DS.Text.iconLarge)
+                    .foregroundStyle(state.showInspector ? Color.primary : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(state.showInspector ? "收起信息栏（⌘⌥I）" : "显示信息栏（⌘⌥I）")
+
+            if !state.roots.isEmpty {
                 layoutMenu
             }
 
-            if state.folderURL != nil {
+            if !state.roots.isEmpty {
                 menu
             }
         }
@@ -72,7 +94,7 @@ struct HeaderBar: View {
         .disabled(!state.hasSelection)
         .help(state.hasSelection
               ? "把选中的 \(state.selectionCount) 张排成一张版式图"
-              : "先勾选照片：鼠标移到缩略图左上角会出现选择圈，也可以按住 ⌘ 点击多选")
+              : "先选中照片：单击缩略图就是选中，⌘ 点击加选，⇧ 点击连选")
         .popover(isPresented: $isLayoutPickerPresented, arrowEdge: .bottom) {
             LayoutPickerList(availableCount: state.selectionCount) { kind in
                 isLayoutPickerPresented = false
@@ -136,22 +158,37 @@ struct HeaderBar: View {
     }
 
     private var title: String {
-        state.folderURL?.lastPathComponent.isEmpty == false
-            ? (state.folderURL?.lastPathComponent ?? "Photo Browser")
-            : "Photo Browser"
+        guard !state.roots.isEmpty else { return "Photo Browser" }
+        // 选到某个文件夹就报它的名字（子目录也一样），否则就是整个工作区。
+        if let selectedPath = state.selectedPath {
+            return URL(fileURLWithPath: selectedPath).lastPathComponent
+        }
+        return state.roots.count == 1
+            ? (state.roots.first?.name ?? "Photo Browser")
+            : "全部素材"
     }
 
     private var subtitle: String? {
-        guard state.folderURL != nil else {
+        guard !state.roots.isEmpty else {
             return "把一个照片文件夹拖进来，或按 ⌘O 选择文件夹"
         }
+        // 报的是「这个范围里真实有多少」，不是「网格里放了多少」：
+        // 「显示视频」关掉时视频不进网格，但它确实在文件夹里，数量得如实说。
+        let scope = state.scopeCounts
+        let workspace = state.counts
         var parts: [String] = []
         if state.isScanning {
-            parts.append("正在读取 · 已发现 \(state.counts.stillCount) 张照片")
-            if state.counts.video > 0 { parts.append("\(state.counts.video) 个视频") }
+            parts.append("正在读取 · 已发现 \(scope.stillCount) 张照片")
+            if scope.video > 0 { parts.append("\(scope.video) 个视频") }
         } else {
-            parts.append("\(state.counts.stillCount) 张照片")
-            parts.append("\(state.counts.video) 个视频")
+            parts.append("\(scope.stillCount) 张照片")
+            parts.append(scope.video > 0 && !state.showVideos
+                         ? "\(scope.video) 个视频（已隐藏）"
+                         : "\(scope.video) 个视频")
+            // 筛到某个文件夹时，顺带交代工作区一共多少。
+            if state.selectedPath != nil, scope.total != workspace.total {
+                parts.append("工作区共 \(workspace.total) 个")
+            }
             if state.issueCount > 0 {
                 parts.append("\(state.issueCount) 个文件无法读取")
             }

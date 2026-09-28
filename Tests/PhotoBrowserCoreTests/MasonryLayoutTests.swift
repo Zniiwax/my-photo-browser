@@ -71,6 +71,35 @@ final class MasonryLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(portraitHeight, width * 2.6)
     }
 
+    /// 格子高度要含下方那两行说明，否则文字会压在下一张照片上。
+    func testCellHeightsIncludeTheCaption() {
+        let items = [TestSupport.makeItem(name: "a.jpg", aspect: 1.5)]
+        let layout = MasonryLayoutEngine.layout(items: items, width: 1200)
+        let imageHeight = MasonryLayoutEngine.cellHeight(
+            for: items[0], columnWidth: layout.columnWidth)
+        XCTAssertEqual(
+            layout.itemHeights[0], imageHeight + MasonryLayoutEngine.captionHeight, accuracy: 0.001)
+    }
+
+    /// 网格上那行小字：分辨率 · 大小；分辨率还没读到时只显示大小。
+    func testCaptionMetaText() {
+        let url = URL(fileURLWithPath: "/tmp/a.jpg")
+        // 尺寸和大小都没有（读不了的文件）：那一行不出现
+        XCTAssertNil(MediaItem(url: url, kind: .photo).captionMetaText)
+
+        // 只有大小（元数据还没补齐）：先显示大小
+        let sizeOnly = MediaItem(url: url, kind: .photo, fileSize: 3_400_000)
+        // 注意：ByteCountFormatter 用的是不换行空格（数字和单位不该被拆到两行）
+        let size = ByteCountFormatter.string(fromByteCount: 3_400_000, countStyle: .file)
+        XCTAssertEqual(sizeOnly.captionMetaText, size)
+
+        // 都齐了：分辨率 · 大小
+        let full = MediaItem(
+            url: url, kind: .photo, fileSize: 3_400_000,
+            pixelSize: CGSize(width: 5960, height: 3960))
+        XCTAssertEqual(full.captionMetaText, "5960 × 3960 · \(size)")
+    }
+
     func testOffsetToItemIndex() {
         let items = (0..<60).map { index in
             TestSupport.makeItem(name: "IMG_\(index).jpg", aspect: 1.5)

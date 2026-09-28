@@ -86,8 +86,12 @@ struct GalleryView: View {
                                             onReveal: { state.revealInFinder(cell.item.url) },
                                             onToggleSelection: { state.toggleSelection(cell.item.id) })
                                         .id(cell.item.id)
+                                        // 双击看大图；单击只选中（挑片节奏）。count:2 要挂在前面。
+                                        .onTapGesture(count: 2) {
+                                            state.openViewer(itemID: cell.item.id)
+                                        }
                                         .onTapGesture {
-                                            // ⌘ 加减选、⇧ 连选，普通点击打开查看器。
+                                            // ⌘ 加减选、⇧ 连选，普通点击选中。
                                             let flags = NSEvent.modifierFlags
                                             state.handleCellTap(
                                                 itemID: cell.item.id,
@@ -124,11 +128,23 @@ struct GalleryView: View {
                 .onChange(of: state.displayItems) { _, _ in
                     attemptRestore(proxy: proxy, layout: layout)
                 }
+                // 从查看器退回来：滚到刚才那张，接着挑。
+                .onChange(of: state.revealRequestID) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                    state.consumeRevealRequest()
+                }
                 .onAppear {
                     reporter.onTopItemChange = { [weak state] id in
                         state?.recordTopItem(id)
                     }
                     attemptRestore(proxy: proxy, layout: layout)
+                }
+                // 方向键的 ↑↓ 要知道「一行几张」，列数只有这里算得出来。
+                .task(id: layout.columnCount) {
+                    state.gridColumnCount = layout.columnCount
                 }
             }
         }

@@ -16,6 +16,16 @@ struct PhotoCell: View {
     @State private var hovering = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            thumbnail
+            caption
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .help(item.fileName)
+    }
+
+    /// 缩略图本体：选中圈、删除按钮、RAW 角标、视频角标都压在这一层上。
+    private var thumbnail: some View {
         ZStack {
             placeholder
 
@@ -34,7 +44,6 @@ struct PhotoCell: View {
                     .scaleEffect(0.7)
             }
 
-            hoverOverlay
             topControls
             selectionBadge
 
@@ -51,7 +60,7 @@ struct PhotoCell: View {
                 .allowsHitTesting(false)
             }
         }
-        .frame(width: width, height: height)
+        .frame(width: width, height: max(1, height - Self.captionHeight))
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
@@ -73,8 +82,30 @@ struct PhotoCell: View {
             Divider()
             Button("移到废纸篓") { onDelete() }
         }
-        .help(item.fileName)
     }
+
+    /// 格子下面两行：文件名 + `分辨率 · 大小`。
+    /// 参考 Lightroom 那种做法 —— 常驻显示，不用悬停去猜是哪张。
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(item.fileName)
+                .font(DS.Text.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            if let meta = item.captionMetaText {
+                Text(meta)
+                    .font(DS.Text.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
+    /// 说明区的高度，必须和布局引擎里留的那份一致。
+    private static let captionHeight = MasonryLayoutEngine.captionHeight
 
     private var placeholder: some View {
         Rectangle()
@@ -92,31 +123,6 @@ struct PhotoCell: View {
         }
         .foregroundStyle(.secondary)
         .padding(8)
-    }
-
-    @ViewBuilder
-    private var hoverOverlay: some View {
-        ZStack {
-            LinearGradient(
-                colors: [.black.opacity(0), .black.opacity(0.42)],
-                startPoint: .center,
-                endPoint: .bottom)
-
-            VStack {
-                Spacer()
-                HStack(alignment: .bottom, spacing: 6) {
-                    Text(item.fileName)
-                        .font(DS.Text.secondary)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(8)
-        }
-        .opacity(hovering ? 1 : 0)
-        .allowsHitTesting(false)
     }
 
     /// 右上角：RAW 角标 + hover 时出现的删除按钮。

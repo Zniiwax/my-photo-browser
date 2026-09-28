@@ -90,6 +90,12 @@ public enum MasonryLayoutEngine {
         return columnWidth / aspect
     }
 
+    /// 格子下方那两行说明（文件名 + 分辨率 · 大小）占的高度。
+    ///
+    /// 放在 `layout` 里加、不并进 `cellHeight` —— 后者是「照片本身的高度」，
+    /// 单测和排版面板都按这个语义在用。
+    public static let captionHeight: CGFloat = 36
+
     public static func layout(
         items: [MediaItem],
         width: CGFloat,
@@ -116,7 +122,7 @@ public enum MasonryLayoutEngine {
         var itemHeights = [CGFloat](repeating: 0, count: items.count)
 
         for (index, item) in items.enumerated() {
-            let height = cellHeight(for: item, columnWidth: width)
+            let height = cellHeight(for: item, columnWidth: width) + captionHeight
             itemHeights[index] = height
 
             var target = 0

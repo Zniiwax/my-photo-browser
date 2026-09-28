@@ -30,6 +30,9 @@ public struct ScanSummary: Sendable {
 /// 扫描事件流。
 public enum ScanEvent: Sendable {
     case batch([MediaItem])
+    /// 扫到的一个目录（含起始目录）。侧栏的目录结构靠它还原 ——
+    /// 扫描本来就走过每个子目录，顺手上报比事后再遍历一遍省事，也不会有第二份真相。
+    case folders([String])
     case issue(ScanIssue)
     case failed(String)
     case finished(ScanSummary)
@@ -62,6 +65,9 @@ public struct MediaScanner: Sendable {
         let includeVideos = self.includeVideos
         let batchSize = max(1, self.batchSize)
         let maxDepth = max(1, self.maxDepth)
+        // 起点也规范化：否则根报的是 `/var/...`、子目录却是 `/private/var/...`，
+        // 同一棵树被劈成两半（侧栏的目录结构就是这么来的）。
+        let folder = MediaPath.canonical(folder.standardizedFileURL)
 
         return AsyncStream<ScanEvent> { continuation in
             let task = Task.detached(priority: .userInitiated) {
@@ -105,6 +111,10 @@ public struct MediaScanner: Sendable {
 
                 while let current = stack.popLast() {
                     if Task.isCancelled { break }
+
+                    // 目录结构：先把「这里有个文件夹」报上去，读不了也一样要报 ——
+                    // 侧栏该显示它（哪怕里面一个素材都没有）。
+                    continuation.yield(.folders([MediaPath.canonical(current.url.path)]))
 
                     let entries: [URL]
                     do {

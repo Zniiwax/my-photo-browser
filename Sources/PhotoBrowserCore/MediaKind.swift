@@ -51,4 +51,19 @@ public struct MediaCounts: Sendable, Equatable {
         case .video: video = max(0, video - 1)
         }
     }
+
+    /// 统计一组素材。
+    public static func of(_ items: [MediaItem]) -> MediaCounts {
+        var result = MediaCounts()
+        for item in items { result.add(item.kind) }
+        return result
+    }
+
+    /// `"451 张照片 · 12 个视频"` 这种给人看的说法（为零的那半不出现）。
+    public var describingText: String {
+        var parts: [String] = []
+        if stillCount > 0 { parts.append("\(stillCount) 张照片") }
+        if video > 0 { parts.append("\(video) 个视频") }
+        return parts.isEmpty ? "空文件夹" : parts.joined(separator: " · ")
+    }
 }

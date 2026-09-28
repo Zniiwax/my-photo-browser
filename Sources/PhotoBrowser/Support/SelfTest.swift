@@ -28,10 +28,12 @@ enum SelfTest {
         var summary: ScanSummary?
         var issues: [ScanIssue] = []
         var failures: [String] = []
+        var folders: Set<String> = []
 
         for await event in scanner.scan(folder: folder) {
             switch event {
             case .batch(let batch): items.append(contentsOf: batch)
+            case .folders(let paths): folders.formUnion(paths)
             case .issue(let issue): issues.append(issue)
             case .failed(let message): failures.append(message)
             case .finished(let value): summary = value
@@ -39,6 +41,7 @@ enum SelfTest {
         }
 
         print("扫描耗时：\(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+        print("目录：\(folders.count) 个")
         if let summary {
             print("统计：照片 \(summary.counts.photo) · RAW \(summary.counts.raw) · 视频 \(summary.counts.video) · 无法读取 \(summary.issueCount)")
         }

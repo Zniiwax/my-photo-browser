@@ -43,8 +43,18 @@ final class AppState: ObservableObject {
     @Published private(set) var phase: Phase = .empty
     @Published private(set) var allItems: [MediaItem] = []
     @Published private(set) var displayItems: [MediaItem] = []
-    @Published private(set) var folderURL: URL?
+    /// 工作区里的根文件夹，顺序就是侧栏里的顺序。
+    @Published private(set) var roots: [WorkspaceRoot] = []
+    /// 侧栏里选中的那个文件夹 —— 可以是根，也可以是里面任何一层子目录；nil = 全部素材。
+    @Published private(set) var selectedPath: String?
+    /// 侧栏的目录树（结构来自扫过的目录，数量来自素材）。
+    @Published private(set) var workspaceTree: [WorkspaceNode] = []
+    /// 侧栏里展开了哪些文件夹。
+    @Published private(set) var expandedPaths: Set<String> = []
+    /// 工作区里全部素材的数量（照片 + 视频，**不受**「显示视频」开关影响）。
     @Published private(set) var counts = MediaCounts()
+    /// 当前选中范围里的素材数量（同样不受「显示视频」影响），顶栏用它报数。
+    @Published private(set) var scopeCounts = MediaCounts()
     @Published private(set) var issueCount = 0
     @Published private(set) var isScanning = false
     @Published private(set) var metadataResolvedCount = 0
@@ -57,7 +67,111 @@ final class AppState: ObservableObject {
     @Published private(set) var selectedOrder: [String] = []
     @Published var isDropTargeted = false
     @Published private(set) var recentFolderName: String?
+    /// 上次的工作区里有几个文件夹（空状态里那句「继续上次」要用）。
+    @Published private(set) var recentWorkspaceCount = 0
     @Published private(set) var recentFolderAvailable = false
+
+    /// 当前选中的那个文件夹（没选就取第一个根）。
+    ///
+    /// 「在访达中显示这个文件夹」这类动作要用它；窗口标题也用它。
+    var folderURL: URL? {
+        if let selectedPath { return URL(fileURLWithPath: selectedPath) }
+        return roots.first?.url
+    }
+
+    /// 当前筛选出来、真正进了网格的素材有多少。
+    var displayCounts: MediaCounts { .of(displayItems) }
+
+    /// 被「显示视频」开关挡住、没进网格的视频数。
+    var hiddenVideoCount: Int { showVideos ? 0 : scopeCounts.video }
+
+    /// 工作区里一共多少素材（侧栏「全部素材」那一行）。
+    var workspaceItemCount: Int { counts.total }
+
+    /// 检视器盯着的那张：优先是最后选中的（挑片时右栏就跟着换），
+    /// 没有选中就是查看器里正在看的那张；都没有则不显示。
+    var focusedItem: MediaItem? {
+        let id = selectedOrder.last ?? selectionAnchorID ?? viewerItemID
+        guard let id, let index = indexByID[id], allItems.indices.contains(index) else { return nil }
+        return allItems[index]
+    }
+
+    /// 检视器里的完整信息（EXIF / 视频属性），按需读取 + 缓存。
+    ///
+    /// 和查看器一样只读「当前这一张」：为了右栏去解析整个库的 EXIF 是不划算的。
+    @Published private(set) var inspectorDetails: MediaDetails?
+
+    /// 空格快速查看的那张（不离开网格瞄一眼大图）。
+    @Published private(set) var quickLookItemID: String?
+
+    /// 当前网格有几列。↑↓ 按一行跳要它 —— 由照片墙在布局时写入。
+    /// 故意不是 `@Published`：这只是给键盘用的读数，不该触发重绘。
+    var gridColumnCount = 1
+
+    var quickLookItem: MediaItem? {
+        guard let quickLookItemID, let index = indexByID[quickLookItemID],
+              allItems.indices.contains(index) else { return nil }
+        return allItems[index]
+    }
+
+    func loadInspectorDetails() {
+        guard let item = focusedItem else {
+            inspectorTask?.cancel()
+            inspectorDetails = nil
+            return
+        }
+        if let cached = inspectorDetailsCache[item.id] {
+            inspectorDetails = cached
+            return
+        }
+        inspectorDetails = nil
+        inspectorTask?.cancel()
+        inspectorTask = Task { [weak self] in
+            let loaded = await MediaMetadataReader.loadDetails(
+                url: item.url,
+                kind: item.kind,
+                fileSize: item.fileSize,
+                fileDate: item.fileDate)
+            guard let self, !Task.isCancelled else { return }
+            self.inspectorDetailsCache[item.id] = loaded
+            // 连着按方向键时会连开好几个读取：只有还停在同一张上才写进 UI，
+            // 否则慢的那个回来会把已经换过去的内容盖掉。
+            if self.focusedItem?.id == item.id {
+                self.inspectorDetails = loaded
+            }
+        }
+    }
+
+    // MARK: - 快速查看
+
+    func toggleQuickLook() {
+        if quickLookItemID != nil {
+            quickLookItemID = nil
+            return
+        }
+        guard let item = focusedItem ?? displayItems.first else { return }
+        quickLookItemID = item.id
+    }
+
+    func closeQuickLook() {
+        quickLookItemID = nil
+    }
+
+    /// 左侧工作区栏是否显示。窄窗口下可以收起来。
+    @Published var showSidebar: Bool {
+        didSet {
+            guard showSidebar != oldValue else { return }
+            persistence.showWorkspaceSidebar = showSidebar
+        }
+    }
+
+    /// 右侧检视器是否显示。
+    @Published var showInspector: Bool {
+        didSet {
+            guard showInspector != oldValue else { return }
+            persistence.showInspector = showInspector
+        }
+    }
 
     @Published var showVideos: Bool {
         didSet {
@@ -125,7 +239,6 @@ final class AppState: ObservableObject {
     private var persistenceTask: Task<Void, Never>?
     private var indexByID: [String: Int] = [:]
     private var scanGeneration = 0
-    private var didStartSecurityScope = false
     private var pendingTopItemID: String?
     private var pendingScrollOffset: CGFloat = 0
     private var didLaunch = false
@@ -133,6 +246,10 @@ final class AppState: ObservableObject {
     private var trashedIDs: Set<String> = []
     private var lastTrash: TrashUndo?
     private var selectionAnchorID: String?
+    /// 扫到过的目录（含空文件夹）。侧栏的目录结构用它，只在扫描线程写、主线程读。
+    private var scannedFolders: [String] = []
+    private var inspectorTask: Task<Void, Never>?
+    private var inspectorDetailsCache: [String: MediaDetails] = [:]
 
     // MARK: - 初始化
 
@@ -144,8 +261,20 @@ final class AppState: ObservableObject {
         self.density = MasonryDensity(rawValue: persistence.galleryDensity) ?? .standard
         self.deletePairedRawJPEG = persistence.deletePairedRawJPEG
         self.appearance = AppearanceMode(rawValue: persistence.appearanceMode) ?? .system
-        self.recentFolderName = persistence.recentFolderName
-        self.recentFolderAvailable = persistence.resolvedRecentFolder() != nil
+        self.showSidebar = persistence.showWorkspaceSidebar
+        self.showInspector = persistence.showInspector
+        // 没存过 = 第一次用：先把根展开，让人一眼看见目录结构；存过就照用户收的收。
+        self.expandedPaths = Set(persistence.workspaceExpandedPaths ?? [])
+        // 空状态里那句「继续上次」。这里要用静态函数：属性还没初始化完，
+        // 不能调用实例方法。
+        let storedPaths = persistence.workspaceRootPaths
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        let legacy = storedPaths.isEmpty ? persistence.resolvedRecentFolder() : nil
+        self.recentWorkspaceCount = storedPaths.isEmpty ? (legacy == nil ? 0 : 1) : storedPaths.count
+        self.recentFolderName = storedPaths.first.map {
+            URL(fileURLWithPath: $0).lastPathComponent
+        } ?? legacy?.lastPathComponent ?? persistence.recentFolderName
+        self.recentFolderAvailable = self.recentWorkspaceCount > 0
     }
 
     // MARK: - 启动
@@ -171,56 +300,268 @@ final class AppState: ObservableObject {
                 return
             }
         }
+        // 没有命令行参数：恢复上次的工作区。
+        restoreWorkspace()
     }
 
-    // MARK: - 打开 / 关闭文件夹
+    // MARK: - 工作区（一组文件夹）
 
-    func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.treatsFilePackagesAsDirectories = true
-        panel.prompt = "选择"
-        panel.message = "选择包含照片或视频的文件夹"
-        if let folderURL { panel.directoryURL = folderURL }
-        if panel.runModal() == .OK, let url = panel.url {
-            openFolder(url)
-        }
-    }
-
-    func openRecentFolder() {
-        guard let url = persistence.resolvedRecentFolder() else {
-            recentFolderAvailable = false
-            showBanner("上次的文件夹已经不可用，请重新选择。")
-            return
-        }
-        openFolder(url)
-    }
-
+    /// 打开一个文件夹 = **加进工作区**并切过去。
+    ///
+    /// 第一次打开就是「工作区 = 这一个文件夹」；之后再打开是往后加，而不是把之前的挤掉 ——
+    /// 摄影师的照片本来就在好几个地方（按年份、按项目、待修 / 已修）。不想要的在侧栏移除。
     func openFolder(_ url: URL) {
-        let folder = url.standardizedFileURL
+        addToWorkspace(url)
+    }
 
+    func addToWorkspace(_ url: URL) {
+        let root = WorkspaceRoot(url: url)
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+        guard FileManager.default.fileExists(atPath: root.url.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
             showBanner("打不开这个文件夹，它可能已经被移动或删除。")
             return
         }
 
-        stopCurrentScan()
-        if didStartSecurityScope, let previous = folderURL {
-            previous.stopAccessingSecurityScopedResource()
-            didStartSecurityScope = false
+        // 已经在工作区里：切过去就行，不重复扫。
+        if roots.contains(where: { $0.id == root.id }) {
+            selectPath(root.id)
+            persistWorkspace()
+            rebuildDisplay(applySort: true)
+            return
         }
-        didStartSecurityScope = folder.startAccessingSecurityScopedResource()
 
-        folderURL = folder
+        if roots.isEmpty { resetWorkspace() }
+        roots.append(root)
+        selectedPath = root.id
+        // 新加的根默认展开：结构是刚打开时最想看到的。
+        expandedPaths.insert(root.id)
+        persistWorkspace()
+        DebugLog.log("工作区 + \(root.url.path)（共 \(roots.count) 个）")
+        scan([root], reset: false)
+    }
+
+    /// 从工作区移除一个根：它的素材一并撤掉，不动磁盘上的文件。
+    func removeRoot(_ id: String) {
+        guard let root = roots.first(where: { $0.id == id }) else { return }
+        roots.removeAll { $0.id == id }
+        let base = root.url.path
+        allItems.removeAll { WorkspaceFiltering.isUnder($0.url.path, base) }
+        scannedFolders = scannedFolders.filter { !WorkspaceFiltering.isUnder($0, base) }
+        expandedPaths = expandedPaths.filter { !WorkspaceFiltering.isUnder($0, base) }
+        rebuildIndex()
+        if let selectedPath, WorkspaceFiltering.isUnder(selectedPath, base) { self.selectedPath = nil }
+        persistWorkspace()
+        rebuildDisplay(applySort: true)
+        if allItems.isEmpty && !isScanning {
+            phase = roots.isEmpty ? .empty : .emptyFolder
+        }
+        DebugLog.log("工作区 - \(base)（剩 \(roots.count) 个）")
+    }
+
+    /// 侧栏里点一个文件夹（根或子目录）；nil = 全部素材。
+    func selectPath(_ path: String?) {
+        guard selectedPath != path else { return }
+        selectedPath = path
+        if let path { revealAncestors(of: path) }
+        persistWorkspace()
+        rebuildDisplay(applySort: true)
+        // 换了范围以后，选中项可能已经不在网格里了（在别的文件夹下），
+        // 那样会剩下「已选 3 项」但一张都没高亮的状态。
+        pruneSelectionToDisplay()
+    }
+
+    /// 把不在当前网格里的选中项去掉。
+    private func pruneSelectionToDisplay() {
+        guard !selectedIDs.isEmpty else { return }
+        let visible = Set(displayItems.map(\.id))
+        let kept = selectedIDs.intersection(visible)
+        guard kept.count != selectedIDs.count else { return }
+        selectedIDs = kept
+        selectedOrder.removeAll { !kept.contains($0) }
+        if let anchor = selectionAnchorID, !kept.contains(anchor) { selectionAnchorID = nil }
+    }
+
+    // MARK: - 网格里的键盘
+
+    /// 按显示顺序前后移动选中（方向键），并让网格滚过去。
+    /// `offset` 由调用方给：左右是 ±1，上下是 ±列数。
+    func moveSelection(by offset: Int) {
+        guard !displayItems.isEmpty else { return }
+        let current = focusedItem.flatMap { item in
+            displayItems.firstIndex { $0.id == item.id }
+        }
+        // 还没有选中时：往后走就从第一张开始，往前走就从最后一张开始。
+        let start = current ?? (offset > 0 ? -1 : displayItems.count)
+        let index = min(max(start + offset, 0), displayItems.count - 1)
+        let id = displayItems[index].id
+        selectOnly(id)
+        // 复用「滚到某一张」那条通道，方向键走到屏幕外时网格会跟上。
+        revealRequestID = id
+    }
+
+    // MARK: - 侧栏展开 / 收起
+
+    func isExpanded(_ path: String) -> Bool { expandedPaths.contains(path) }
+
+    func toggleExpanded(_ path: String) {
+        if expandedPaths.contains(path) {
+            expandedPaths.remove(path)
+        } else {
+            expandedPaths.insert(path)
+        }
+        persistExpanded()
+    }
+
+    /// 选中某个深层文件夹时，把它上面的每一级都展开 —— 否则选中项藏在自己没展开的父级里。
+    private func revealAncestors(of path: String) {
+        var changed = false
+        for folder in WorkspaceFiltering.chain(to: path, in: roots) where expandedPaths.insert(folder).inserted {
+            changed = true
+        }
+        if changed { persistExpanded() }
+    }
+
+    private func persistExpanded() {
+        persistence.workspaceExpandedPaths = Array(expandedPaths).sorted()
+    }
+
+    private func persistWorkspace() {
+        persistence.workspaceRootPaths = roots.map(\.url.path)
+        persistence.selectedRootPath = selectedPath
+    }
+
+    /// 上次的工作区。
+    ///
+    /// 工作区列表为空时退回「最近打开的那个文件夹」—— 老版本只存了单个文件夹，
+    /// 这样从旧版升上来时上次的文件夹还在，不会白白让用户重选一遍。
+    private func recentWorkspaceURLs() -> [URL] {
+        let stored = persistence.workspaceRootPaths
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !stored.isEmpty { return stored }
+        if let legacy = persistence.resolvedRecentFolder() { return [legacy] }
+        return []
+    }
+
+    /// 启动时恢复上次的工作区；没有就停在空状态。
+    private func restoreWorkspace() {
+        let urls = recentWorkspaceURLs()
+        guard !urls.isEmpty else { return }
+        roots = urls.map { WorkspaceRoot(url: $0) }
+        restoreNavigation()
+        DebugLog.log("恢复工作区：\(roots.count) 个文件夹")
+        scan(roots, reset: true)
+    }
+
+    /// 恢复「选中哪个文件夹、展开了哪些」。
+    ///
+    /// 选中的可能是深层子目录（不只是根），所以要按「在某个根下面」来判断，
+    /// 而且还要确认它还在磁盘上 —— 文件夹可能已经被改名或删掉了。
+    private func restoreNavigation() {
+        // 先把「到底有没有存过展开状态」记下来 —— 下面的 revealAncestors 会写偏好，
+        // 之后再判断就已经不是「没存过」了。
+        let storedExpansion = persistence.workspaceExpandedPaths
+
+        selectedPath = persistence.selectedRootPath.flatMap { path in
+            guard !WorkspaceFiltering.chain(to: path, in: roots).isEmpty,
+                  FileManager.default.fileExists(atPath: path) else { return nil }
+            return path
+        }
+        if let selectedPath { revealAncestors(of: selectedPath) }
+
+        // 没存过展开状态 = 第一次用：把根都展开，一眼看见目录结构。
+        if storedExpansion == nil {
+            expandedPaths.formUnion(roots.map(\.url.path))
+            persistExpanded()
+        }
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        // 一次可以挑好几个文件夹 —— 工作区本来就是一组。
+        panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = "选择"
+        panel.message = "选择包含照片或视频的文件夹（可以多选，会加进工作区）"
+        if let folderURL { panel.directoryURL = folderURL }
+        if panel.runModal() == .OK {
+            for url in panel.urls { addToWorkspace(url) }
+        }
+    }
+
+    func openRecentFolder() {
+        let urls = recentWorkspaceURLs()
+        guard !urls.isEmpty else {
+            recentFolderAvailable = false
+            showBanner("上次的工作区已经不可用，请重新选择文件夹。")
+            return
+        }
+        roots = urls.map { WorkspaceRoot(url: $0) }
+        restoreNavigation()
+        persistWorkspace()
+        scan(roots, reset: true)
+    }
+
+    /// 扫一个或多个根。`reset` 为真时先把已有素材清掉（重新扫描）。
+    private func scan(_ rootsToScan: [WorkspaceRoot], reset: Bool) {
+        stopCurrentScan()
+        scanGeneration += 1
+        let generation = scanGeneration
+        if reset { resetWorkspace() }
+        guard !rootsToScan.isEmpty else {
+            isScanning = false
+            return
+        }
+
+        isScanning = true
+        if allItems.isEmpty { phase = .scanning }
+        scanTask = Task { [weak self] in
+            // 顺序扫：并发扫多个根不会更快（瓶颈是磁盘），却会让进度和批次顺序乱掉。
+            for root in rootsToScan {
+                if Task.isCancelled { return }
+                // 视频永远扫进来，只是「显示视频」关掉时不进网格 ——
+                // 按开关来决定扫不扫，数量统计会跟着错（关掉时视频数是 0，打开也不出现）。
+                let scanner = MediaScanner(includeVideos: true, batchSize: 48)
+                for await event in scanner.scan(folder: root.url) {
+                    guard let self, !Task.isCancelled else { return }
+                    self.handle(event, generation: generation)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.finishScanning(generation: generation)
+        }
+    }
+
+    func rescan() {
+        guard !roots.isEmpty else { return }
+        scan(roots, reset: true)
+    }
+
+    func closeFolder() {
+        stopCurrentScan()
+        roots = []
+        selectedPath = nil
+        expandedPaths = []
+        scannedFolders = []
+        quickLookItemID = nil
+        resetWorkspace()
+        persistWorkspace()
+        persistExpanded()
+        isScanning = false
+        phase = .empty
+    }
+
+    /// 清空工作区里的素材（不动根列表）。开第一个根、重新扫描时用。
+    private func resetWorkspace() {
         allItems = []
         displayItems = []
         indexByID = [:]
         counts = MediaCounts()
+        scopeCounts = MediaCounts()
         issueCount = 0
         metadataResolvedCount = 0
         viewerItemID = nil
@@ -232,51 +573,15 @@ final class AppState: ObservableObject {
         selectionAnchorID = nil
         trashedIDs = []
         lastTrash = nil
-        phase = .scanning
-        isScanning = true
-        scanGeneration += 1
-
-        persistence.store(folder: folder)
-        recentFolderName = folder.lastPathComponent
-        recentFolderAvailable = true
-        DebugLog.log("openFolder \(folder.path)")
-
-        let generation = scanGeneration
-        let scanner = MediaScanner(includeVideos: showVideos, batchSize: 48)
-        scanTask = Task { [weak self] in
-            for await event in scanner.scan(folder: folder) {
-                guard let self else { return }
-                if Task.isCancelled { break }
-                self.handle(event, generation: generation)
-            }
-        }
+        workspaceTree = []
+        scannedFolders = []
     }
 
-    func rescan() {
-        guard let folderURL else { return }
-        openFolder(folderURL)
-    }
-
-    func closeFolder() {
-        stopCurrentScan()
-        if didStartSecurityScope, let previous = folderURL {
-            previous.stopAccessingSecurityScopedResource()
-            didStartSecurityScope = false
-        }
-        folderURL = nil
-        allItems = []
-        displayItems = []
-        indexByID = [:]
-        counts = MediaCounts()
-        issueCount = 0
-        viewerItemID = nil
-        selectedIDs = []
-        selectedOrder = []
-        selectionAnchorID = nil
-        trashedIDs = []
-        lastTrash = nil
-        isScanning = false
-        phase = .empty
+    /// 重建「id → 下标」索引（移除根、批量改动之后用）。
+    private func rebuildIndex() {
+        var map: [String: Int] = [:]
+        for (index, item) in allItems.enumerated() { map[item.id] = index }
+        indexByID = map
     }
 
     private func stopCurrentScan() {
@@ -295,6 +600,9 @@ final class AppState: ObservableObject {
         switch event {
         case .batch(let items):
             append(items)
+        case .folders(let paths):
+            // 目录结构先攒着，等这一批素材出来一起重建（每个目录都重建一次太浪费）。
+            scannedFolders.append(contentsOf: paths)
         case .issue(let issue):
             issueCount += 1
             if issueCount <= 2 {
@@ -306,15 +614,15 @@ final class AppState: ObservableObject {
             showBanner(message, actionTitle: "重新选择文件夹") { [weak self] in
                 self?.chooseFolder()
             }
-        case .finished(let summary):
-            finish(summary)
+        case .finished:
+            // 一个根扫完了。多个根是顺序扫的，等最后一个扫完再收尾（`finishScanning`）。
+            break
         }
     }
 
     private func append(_ items: [MediaItem]) {
         // 扫描期间被删掉的文件可能还在后续批次里，这里挡掉。
         let fresh = trashedIDs.isEmpty ? items : items.filter { !trashedIDs.contains($0.id) }
-        guard !fresh.isEmpty else { return }
         for item in fresh {
             indexByID[item.id] = allItems.count
             allItems.append(item)
@@ -324,22 +632,45 @@ final class AppState: ObservableObject {
         resolveMetadata(for: fresh)
     }
 
-    private func finish(_ summary: ScanSummary) {
+    /// 所有根都扫完了：定稿显示、切换阶段、把读不了的统计告诉用户。
+    private func finishScanning(generation: Int) {
+        guard generation == scanGeneration else { return }
         isScanning = false
         rebuildDisplay(applySort: true)
+        dropSelectionIfVanished()
         if allItems.isEmpty {
-            phase = .emptyFolder
+            phase = roots.isEmpty ? .empty : .emptyFolder
         } else {
             phase = .gallery
         }
-        if summary.issueCount > 0 {
-            showBanner("有 \(summary.issueCount) 个文件或子文件夹无法读取，已跳过。")
+        if issueCount > 0 {
+            showBanner("有 \(issueCount) 个文件或子文件夹无法读取，已跳过。")
         }
+        DebugLog.log("扫描完成：\(roots.count) 个文件夹 · \(allItems.count) 个素材")
+    }
+
+    /// 选中的文件夹可能已经被移走或改名（侧栏里没有它了），那就退回「全部素材」。
+    ///
+    /// 否则会出现「标题报着一个不存在的文件夹、网格空着、侧栏没有任何一行是高亮的」这种
+    /// 说不清的状态。
+    private func dropSelectionIfVanished() {
+        guard let selectedPath, !WorkspaceTree.contains(selectedPath, in: workspaceTree) else { return }
+        self.selectedPath = nil
+        persistWorkspace()
+        rebuildDisplay(applySort: true)
     }
 
     /// 在扫描过程中只过滤不排序，避免照片墙在扫描期间不断重排。
     private func rebuildDisplay(applySort: Bool) {
-        var items = showVideos ? allItems : allItems.filter { !$0.kind.isVideo }
+        // 「有多少」和「显示哪些」是两件事：
+        // 数量（侧栏、顶栏）永远报工作区里真实有多少 —— 含视频，不看「显示视频」开关；
+        // 开关只管网格里放不放视频。混在一起的话，关掉开关数量就跟着少一截。
+        counts = .of(allItems)
+        workspaceTree = WorkspaceTree.build(folders: scannedFolders, items: allItems, roots: roots)
+
+        let scoped = WorkspaceFiltering.items(allItems, under: selectedPath)
+        scopeCounts = .of(scoped)
+        var items = showVideos ? scoped : scoped.filter { !$0.kind.isVideo }
         if applySort {
             items = MediaSorting.sorted(items, by: sortMode, order: sortOrder)
         }
@@ -443,8 +774,17 @@ final class AppState: ObservableObject {
             selectRange(from: anchor, to: itemID)
             return
         }
-        clearSelection()
-        openViewer(itemID: itemID)
+        // 普通点击 = 选中。挑片时最频繁的动作是「看下一张」，进全屏会一直打断节奏；
+        // 看大图改成双击 / 回车，另外有空格快速查看。
+        selectOnly(itemID)
+    }
+
+    /// 只选这一张。
+    private func selectOnly(_ id: String) {
+        guard displayItems.contains(where: { $0.id == id }) else { return }
+        selectedIDs = [id]
+        selectedOrder = [id]
+        selectionAnchorID = id
     }
 
     func toggleSelection(_ id: String) {
@@ -688,14 +1028,28 @@ final class AppState: ObservableObject {
 
     func openViewer(itemID: String) {
         guard displayItems.contains(where: { $0.id == itemID }) else { return }
+        // 从「空格瞄一眼」升格成正经查看器：浮层该收掉了。
+        quickLookItemID = nil
         viewerItemID = itemID
         persistence.lastViewedItemPath = itemID
         flushPendingPersistence()
     }
 
     func closeViewer() {
+        // 退回网格时停在刚才那张：选中它，并让照片墙滚过去 ——
+        // 「看一眼大图 → 退出 → 接着挑下一张」这条链要连得上。
+        if let id = viewerItemID, displayItems.contains(where: { $0.id == id }) {
+            selectOnly(id)
+            revealRequestID = id
+        }
         viewerItemID = nil
+        flushPendingPersistence()
     }
+
+    /// 网格收到这个就把对应格子滚进视野，然后清掉。
+    @Published private(set) var revealRequestID: String?
+
+    func consumeRevealRequest() { revealRequestID = nil }
 
     func showNext() {
         guard let index = currentViewerIndex, index + 1 < displayItems.count else { return }

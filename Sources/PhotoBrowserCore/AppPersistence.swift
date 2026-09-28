@@ -23,6 +23,11 @@ public final class AppPersistence {
         static let galleryDensity = "galleryDensity"
         static let deletePairedRawJPEG = "deletePairedRawJPEG"
         static let appearance = "appearance"
+        static let workspaceRootPaths = "workspaceRootPaths"
+        static let selectedRootPath = "selectedRootPath"
+        static let showWorkspaceSidebar = "showWorkspaceSidebar"
+        static let workspaceExpandedPaths = "workspaceExpandedPaths"
+        static let showInspector = "showInspector"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -194,5 +199,48 @@ public final class AppPersistence {
     public var appearanceMode: String {
         get { defaults.string(forKey: Key.appearance) ?? "system" }
         set { defaults.set(newValue, forKey: Key.appearance) }
+    }
+
+    /// 工作区里的根文件夹（路径）。工作区是一组文件夹，不是「当前打开的那一个」。
+    public var workspaceRootPaths: [String] {
+        get { defaults.stringArray(forKey: Key.workspaceRootPaths) ?? [] }
+        set { defaults.set(newValue, forKey: Key.workspaceRootPaths) }
+    }
+
+    /// 侧栏里上次选中的那个根；nil / 空串 = 全部素材。
+    public var selectedRootPath: String? {
+        get {
+            guard let value = defaults.string(forKey: Key.selectedRootPath),
+                  !value.isEmpty else { return nil }
+            return value
+        }
+        set { defaults.set(newValue, forKey: Key.selectedRootPath) }
+    }
+
+    /// 左侧工作区栏是否显示。默认显示。
+    public var showWorkspaceSidebar: Bool {
+        get {
+            if defaults.object(forKey: Key.showWorkspaceSidebar) == nil { return true }
+            return defaults.bool(forKey: Key.showWorkspaceSidebar)
+        }
+        set { defaults.set(newValue, forKey: Key.showWorkspaceSidebar) }
+    }
+
+    /// 侧栏里展开了哪些文件夹。
+    ///
+    /// 返回 nil 表示**没存过**（第一次用），调用方自己决定默认展开到什么程度；
+    /// 空数组则表示用户把能收的都收起来了，要照做。
+    public var workspaceExpandedPaths: [String]? {
+        get { defaults.stringArray(forKey: Key.workspaceExpandedPaths) }
+        set { defaults.set(newValue, forKey: Key.workspaceExpandedPaths) }
+    }
+
+    /// 右侧检视器是否显示。默认显示。
+    public var showInspector: Bool {
+        get {
+            if defaults.object(forKey: Key.showInspector) == nil { return true }
+            return defaults.bool(forKey: Key.showInspector)
+        }
+        set { defaults.set(newValue, forKey: Key.showInspector) }
     }
 }

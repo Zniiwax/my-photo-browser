@@ -34,10 +34,13 @@ public struct MediaItem: Identifiable, Hashable, Sendable {
         isPlayable: Bool = true,
         metadataResolved: Bool = false
     ) {
-        self.id = url.path
-        self.url = url
+        // 统一路径写法：不然 `/private/var/...` 和 `/var/...` 会被当成两个文件，
+        // 去重、按根归属、持久化的「上次看到哪」都会跟着错。
+        let canonicalURL = MediaPath.canonical(url)
+        self.id = canonicalURL.path
+        self.url = canonicalURL
         self.kind = kind
-        self.fileName = url.lastPathComponent
+        self.fileName = canonicalURL.lastPathComponent
         self.fileSize = fileSize
         self.pixelSize = pixelSize
         self.duration = duration
@@ -48,6 +51,21 @@ public struct MediaItem: Identifiable, Hashable, Sendable {
     }
 
     // MARK: - 布局相关
+
+    /// 网格上那一行小字：`5960 × 3960 · 16.5 MB`。
+    ///
+    /// 分辨率要等后台补齐元数据才有；还没读到就只显示大小，别摆一个 `0 × 0`。
+    /// 两者都没有（比如读不了的文件）返回 nil，那行就不出现。
+    public var captionMetaText: String? {
+        var parts: [String] = []
+        if let pixelSize, pixelSize.width >= 1, pixelSize.height >= 1 {
+            parts.append("\(Int(pixelSize.width.rounded())) × \(Int(pixelSize.height.rounded()))")
+        }
+        if fileSize > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     /// 未知比例时使用的占位比例（横向 3:2）。
     public static let defaultAspect: CGFloat = 1.5

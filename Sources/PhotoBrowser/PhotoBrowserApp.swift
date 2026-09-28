@@ -57,19 +57,31 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("打开文件夹…") { state.chooseFolder() }
+            Button("添加文件夹…") { state.chooseFolder() }
                 .keyboardShortcut("o", modifiers: .command)
         }
         CommandGroup(after: .newItem) {
             Button("重新扫描") { state.rescan() }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(state.folderURL == nil)
+                .disabled(state.roots.isEmpty)
 
-            Button("关闭文件夹") { state.closeFolder() }
+            Button("关闭工作区") { state.closeFolder() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
-                .disabled(state.folderURL == nil)
+                .disabled(state.roots.isEmpty)
         }
         CommandGroup(after: .toolbar) {
+            Toggle("工作区栏", isOn: Binding(
+                get: { state.showSidebar },
+                set: { state.showSidebar = $0 }))
+                .keyboardShortcut("s", modifiers: [.command, .option])
+
+            Toggle("信息栏", isOn: Binding(
+                get: { state.showInspector },
+                set: { state.showInspector = $0 }))
+                .keyboardShortcut("i", modifiers: [.command, .option])
+
+            Divider()
+
             Picker("外观", selection: Binding(
                 get: { state.appearance },
                 set: { state.appearance = $0 })) {
@@ -117,7 +129,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .pasteboard) {
             Button("全选") { state.selectAll() }
                 .keyboardShortcut("a", modifiers: .command)
-                .disabled(state.folderURL == nil)
+                .disabled(state.roots.isEmpty)
 
             Divider()
 
