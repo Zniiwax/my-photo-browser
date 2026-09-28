@@ -73,7 +73,9 @@ struct PhotoCell: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.18), value: image == nil)
         .animation(.easeInOut(duration: 0.15), value: hovering)
-        .animation(.easeInOut(duration: 0.12), value: isSelected)
+        // 选中圈不要淡入：悬停那个圈是立刻出现的，选中再花 120ms 淡进来，
+        // 两下一对比就显得「点了没反应」。挑片是高频动作，这里要「啪」地出来。
+        .animation(nil, value: isSelected)
         .task(id: item.id) {
             await load()
         }

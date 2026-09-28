@@ -86,10 +86,14 @@ struct GalleryView: View {
                                             onReveal: { state.revealInFinder(cell.item.url) },
                                             onToggleSelection: { state.toggleSelection(cell.item.id) })
                                         .id(cell.item.id)
-                                        // 双击看大图；单击只选中（挑片节奏）。count:2 要挂在前面。
-                                        .onTapGesture(count: 2) {
-                                            state.openViewer(itemID: cell.item.id)
-                                        }
+                                        // 只挂**一个**单击手势：单击立刻选中，第二下由 AppState
+                                        // 自己按系统双击间隔认出来（见 `handleCellTap`）。
+                                        //
+                                        // 不能用 `.onTapGesture(count: 2)` + 单击两件套：同一个格子上
+                                        // 挂两个手势时，SwiftUI 必须等双击间隔过完、确认没有第二下，
+                                        // 才敢把第一下当单击交出来 —— 于是每次单击选中都慢半拍
+                                        // （0.3–0.5s，且随系统「双击速度」变长）。回车/空格走的是
+                                        // 键盘通道，不经过这层判定，所以那两个一直是即时的。
                                         .onTapGesture {
                                             // ⌘ 加减选、⇧ 连选，普通点击选中。
                                             let flags = NSEvent.modifierFlags

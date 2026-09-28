@@ -250,6 +250,9 @@ final class AppState: ObservableObject {
     private var scannedFolders: [String] = []
     private var inspectorTask: Task<Void, Never>?
     private var inspectorDetailsCache: [String: MediaDetails] = [:]
+    /// 「刚才那一下点的是谁、什么时候」—— 用来自己认双击（见 `handleCellTap`）。
+    private var lastClickItemID: String?
+    private var lastClickTime: TimeInterval = 0
 
     // MARK: - 初始化
 
@@ -767,16 +770,39 @@ final class AppState: ObservableObject {
     /// 普通点击打开查看器并清空选择；⌘ 点击加减单项；⇧ 点击按当前顺序连选。
     func handleCellTap(itemID: String, command: Bool, shift: Bool) {
         if command {
+            forgetClickChain()
             toggleSelection(itemID)
             return
         }
         if shift, let anchor = selectionAnchorID ?? selectedIDs.first {
+            forgetClickChain()
             selectRange(from: anchor, to: itemID)
             return
         }
-        // 普通点击 = 选中。挑片时最频繁的动作是「看下一张」，进全屏会一直打断节奏；
-        // 看大图改成双击 / 回车，另外有空格快速查看。
+
+        // 普通点击 = 立刻选中。挑片时最频繁的动作是「看下一张」，进全屏会一直打断节奏；
+        // 看大图走双击 / 回车。
+        //
+        // 双击是自己数的，不是让 SwiftUI 的 `count: 2` 手势去数：同一个格子上挂
+        // 「单击 + 双击」两件套时，SwiftUI 必须等系统双击间隔过完、确认没有第二下，
+        // 才敢把第一下当单击交出来 —— 每次单击选中都要多等 0.3–0.5 秒，而且这个时长
+        // 跟着系统「双击速度」变。这里第一下先无条件选中（第二下再点同一张是无害的），
+        // 于是单击零延迟，双击照旧。
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastClickItemID == itemID, now - lastClickTime < NSEvent.doubleClickInterval {
+            forgetClickChain()
+            openViewer(itemID: itemID)
+            return
+        }
+        lastClickItemID = itemID
+        lastClickTime = now
         selectOnly(itemID)
+    }
+
+    /// 打断双击链：⌘ / ⇧ 点击、以及真的进了查看器之后，下一次点击都该算「第一下」。
+    private func forgetClickChain() {
+        lastClickItemID = nil
+        lastClickTime = 0
     }
 
     /// 只选这一张。
