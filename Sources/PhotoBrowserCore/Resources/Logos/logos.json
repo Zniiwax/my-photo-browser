@@ -94,6 +94,15 @@
           "file": "nikon/wordmark.svg",
           "aspect": 3.62,
           "h": 0.45
+        },
+        {
+          "id": "lockup",
+          "kind": "lockup",
+          "file": "nikon/lockup.svg",
+          "aspect": 1.0,
+          "h": 1.0,
+          "colorLocked": true,
+          "_note": "黄底斜纹的方形品牌章。整块不透明，所以必须 colorLocked —— 否则按 alpha 染色会把整块涂成单色（一块黑方块）。要的就是它本来的黄色，跟徕卡红点同理。"
         }
       ]
     },
