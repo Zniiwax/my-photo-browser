@@ -277,7 +277,10 @@ struct HeaderBar: View {
                 state.isAnalyzing ? state.cancelAnalysis() : state.analyzeLibrary()
             }
             .disabled(state.allItems.isEmpty)
-            .help("用本机 Vision 认一遍照片内容，之后就能按「日落 / 花 / 月亮」搜（离线，不联网）")
+            .help("""
+            用本机 Vision 认一遍照片内容，之后就能按「日落 / 花 / 月亮」搜（离线，不联网）。
+            加了新文件夹会自动跑；已经分析过的不重算。
+            """)
 
             Divider()
 

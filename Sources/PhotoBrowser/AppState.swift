@@ -165,18 +165,19 @@ final class AppState: ObservableObject {
     ///
     /// 为什么要「还没分析过的」：嵌入是每张一次性的成本，重扫时只处理新照片 ——
     /// 否则每次选文件夹都要把整个库重算一遍。
-    func analyzeLibrary() {
+    /// - Parameter announce: 手动点菜单时 true（没活干会提示一句）；扫描结束自动触发时 false。
+    func analyzeLibrary(announce: Bool = true) {
         guard let catalog, analysisTask == nil else { return }
-        // 只处理静态照片。视频要先抽一帧才能分类（AVAssetImageGenerator），那是另一件事 ——
-        // 现在把它们排除在队列外，否则每次都会把它们当成「没分析过」再跑一遍。
-        let pending = allItems.filter { item in
-            guard !item.kind.isVideo else { return false }
-            let record = visibleRecords[item.id] ?? catalog.record(for: item.id)
-            return (record?.labels.isEmpty ?? true)
-                || record?.labelsModelID != MediaCatalog.currentModelID
-        }
+        // 一次查询拿到「已经分析过」的集合，再求差集 —— 逐张查库在上万张时是上千次
+        // SELECT；而且旧写法还受默认 20000 条上限截断，超大库里后面的照片会一直排不上队。
+        //
+        // 只处理静态照片：视频要先抽一帧才能分类（AVAssetImageGenerator），那是另一件事。
+        let analyzed = catalog.pathsAnalyzed()
+        let pending = allItems.filter { !$0.kind.isVideo && !analyzed.contains($0.id) }
         guard !pending.isEmpty else {
-            showBanner("照片都分析过了，没有新的。（视频暂不参与内容分类）")
+            if announce {
+                showBanner("照片都分析过了，没有新的。（视频暂不参与内容分类）")
+            }
             return
         }
 
@@ -805,6 +806,11 @@ final class AppState: ObservableObject {
             showBanner("有 \(issueCount) 个文件或子文件夹无法读取，已跳过。")
         }
         DebugLog.log("扫描完成：\(roots.count) 个文件夹 · \(allItems.count) 个素材")
+        // 新加进来的照片自动补跑内容分析：不用再手动点菜单。
+        // 只处理「没有当前模型标签」的照片，所以重复扫描、切换文件夹都不会重算。
+        if !isAnalyzing {
+            analyzeLibrary(announce: false)
+        }
     }
 
     /// 选中的文件夹可能已经被移走或改名（侧栏里没有它了），那就退回「全部素材」。

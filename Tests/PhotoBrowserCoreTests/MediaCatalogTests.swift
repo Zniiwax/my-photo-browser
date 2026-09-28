@@ -81,13 +81,16 @@ final class MediaCatalogTests: XCTestCase {
         XCTAssertEqual(record.labelsModelID, MediaCatalog.currentModelID)
     }
 
-    /// 换模型后要能把没算过的挑出来重算。
-    func testPathsMissingLabelsFollowsModelVersion() throws {
+    /// 「已分析」的判定必须跟着模型版本走（换模型后要能挑出来重算）。
+    func testPathsAnalyzedFollowsModelVersion() throws {
         try catalog.setLabels(["sky"], modelID: "old-model", for: "/photos/a.jpg")
         try catalog.setLabels(["flower"], modelID: MediaCatalog.currentModelID, for: "/photos/b.jpg")
 
-        XCTAssertEqual(catalog.pathsMissingLabels(), ["/photos/a.jpg"])
-        XCTAssertEqual(catalog.pathsMissingLabels(modelID: "old-model"), ["/photos/b.jpg"])
+        XCTAssertEqual(catalog.pathsAnalyzed(), ["/photos/b.jpg"])
+        XCTAssertEqual(catalog.pathsAnalyzed(modelID: "old-model"), ["/photos/a.jpg"])
+        // 只打过星级的照片不算「已分析」——它还没有标签，下次要进队列
+        try catalog.setRating(3, for: ["/photos/c.jpg"])
+        XCTAssertFalse(catalog.pathsAnalyzed().contains("/photos/c.jpg"))
     }
 
     func testFilterByRatingAndFlag() throws {

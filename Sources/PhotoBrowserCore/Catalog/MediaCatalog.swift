@@ -153,14 +153,18 @@ public final class MediaCatalog: @unchecked Sendable {
         return value
     }
 
-    /// 已经算过标签、但模型版本对不上的路径（换模型后重算用）。
-    public func pathsMissingLabels(modelID: String = currentModelID, limit: Int = 20000) -> [String] {
-        var paths: [String] = []
+    /// 已经用**当前模型**分析过、并且真的存下了标签的路径。
+    ///
+    /// 为什么返回「已分析的」而不是「待分析的」：库里根本没有记录的照片（从没打过
+    /// 分也没标过）在 SQL 里是不存在的，用「待分析」的写法会漏掉它们 —— 新照片恰恰
+    /// 都是这种。反过来查「已分析」再求差集，新照片、换过模型的照片都会自动进队列。
+    public func pathsAnalyzed(modelID: String = currentModelID, limit: Int = 1_000_000) -> Set<String> {
+        var paths = Set<String>()
         try? database.query(
-            "SELECT path FROM photo WHERE labels = '' OR model_id IS NULL OR model_id <> ? LIMIT \(limit);",
+            "SELECT path FROM photo WHERE labels <> '' AND model_id = ? LIMIT \(limit);",
             [.text(modelID)]
         ) { row in
-            if let path = row.text(0) { paths.append(path) }
+            if let path = row.text(0) { paths.insert(path) }
         }
         return paths
     }
