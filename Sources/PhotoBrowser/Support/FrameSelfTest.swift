@@ -162,41 +162,50 @@ enum FrameSelfTest {
         print("品牌覆盖：\(registry.brands.count) 个品牌 / \(variantCount) 个变体 × 含标志的模板，无问题则上面没有输出")
         if !brandCells.isEmpty { sheets.append(("brands", brandCells)) }
 
-        // ── 2b. Apple 专项 ──
+        // ── 2b. 专项：只缺某个形态的品牌 ──
         //
-        // iPhone 的镜头串长得离谱（"iPhone 15 Pro back triple camera 6.765mm f/1.78"），
-        // 信息条那行是最容易顶出去的地方，所以单独把它的每个模板都出一遍。
-        print("")
-        print("Apple 专项（iPhone 15 Pro 的真实 EXIF 串）")
-        let appleInfo = FrameInfo(
-            cameraMake: "Apple", cameraModel: "iPhone 15 Pro",
-            lensModel: "iPhone 15 Pro back triple camera 6.765mm f/1.78",
-            focalLength: 6.765, focalLength35: 24, aperture: 1.78,
-            exposureTime: 1.0 / 120, iso: 64,
-            captureDate: Date(timeIntervalSince1970: 1_705_312_800))
-        var appleCells: [(String, CGImage)] = []
-        for template in logoBearingTemplates {
-            let composition = FrameComposer.compose(
-                template: template, info: appleInfo,
-                photoWidth: photos[0].image.width, photoHeight: photos[0].image.height)
-            let issues = FrameAudit.issues(template: template, composition: composition)
-            for issue in issues {
-                print("✗ \(template.id)：\(issue.detail)")
-                failureCount += 1
+        // Apple 只有图标、Nikon 只有字标 —— 降级链在它们身上只用得上后半段，最容易在某个
+        // 模板里露馅（iPhone 的镜头串还长得离谱）。每个都把全部模板出一遍。
+        let specialCases: [(id: String, info: FrameInfo)] = [
+            ("apple", FrameInfo(
+                cameraMake: "Apple", cameraModel: "iPhone 15 Pro",
+                lensModel: "iPhone 15 Pro back triple camera 6.765mm f/1.78",
+                focalLength: 6.765, focalLength35: 24, aperture: 1.78,
+                exposureTime: 1.0 / 120, iso: 64,
+                captureDate: Date(timeIntervalSince1970: 1_705_312_800))),
+            ("nikon", FrameInfo(
+                cameraMake: "NIKON CORPORATION", cameraModel: "NIKON Z 8",
+                lensModel: "NIKKOR Z 24-70mm f/2.8 S",
+                focalLength: 24, aperture: 2.8, exposureTime: 1.0 / 400, iso: 200,
+                captureDate: Date(timeIntervalSince1970: 1_705_312_800)))
+        ]
+        for special in specialCases {
+            print("")
+            print("\(special.id) 专项（\(special.info.cameraText ?? "—")）")
+            var cells: [(String, CGImage)] = []
+            for template in logoBearingTemplates {
+                let composition = FrameComposer.compose(
+                    template: template, info: special.info,
+                    photoWidth: photos[0].image.width, photoHeight: photos[0].image.height)
+                let issues = FrameAudit.issues(template: template, composition: composition)
+                for issue in issues {
+                    print("✗ \(template.id)：\(issue.detail)")
+                    failureCount += 1
+                }
+                guard let plan = LayoutPlanner.plan(
+                        kind: .frame,
+                        options: frameOptions(template: template, info: special.info),
+                        sources: [photos[0].image]),
+                      let rendered = LayoutRenderer.render(plan: plan, sources: [photos[0].image])
+                else { continue }
+                _ = try? LayoutExporter.writePNG(
+                    rendered, to: output.appendingPathComponent("\(special.id)-\(template.id).png"))
+                cells.append((template.id, rendered))
+                print("  \(template.id.padding(toLength: 18, withPad: " ", startingAt: 0))"
+                    + " 标志[\(composition.logos.map { ($0.asset as NSString).lastPathComponent }.joined(separator: "+"))]")
             }
-            guard let plan = LayoutPlanner.plan(
-                    kind: .frame,
-                    options: frameOptions(template: template, info: appleInfo),
-                    sources: [photos[0].image]),
-                  let rendered = LayoutRenderer.render(plan: plan, sources: [photos[0].image])
-            else { continue }
-            _ = try? LayoutExporter.writePNG(
-                rendered, to: output.appendingPathComponent("apple-\(template.id).png"))
-            appleCells.append((template.id, rendered))
-            print("  \(template.id.padding(toLength: 18, withPad: " ", startingAt: 0))"
-                + " 标志[\(composition.logos.map { ($0.asset as NSString).lastPathComponent }.joined(separator: "+"))]")
+            if !cells.isEmpty { sheets.append((special.id, cells)) }
         }
-        if !appleCells.isEmpty { sheets.append(("apple", appleCells)) }
 
         // ── 3. 残缺 EXIF：不该出现字面量占位符 ──
         print("")

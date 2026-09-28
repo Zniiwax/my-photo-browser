@@ -43,26 +43,44 @@ public struct FrameInfo: Sendable, Equatable {
 
     // MARK: - 相框上的写法
 
-    /// 相机：make 与 model 去重后拼起来（SONY + ILCE-7M4 → SONY ILCE-7M4）。
+    /// 相机：`NIKON Z 8`、`SONY ILCE-7M4`、`Canon EOS R5`。
+    ///
+    /// 两个坑都在真实 EXIF 里：厂商字段带着公司后缀（`NIKON CORPORATION`），
+    /// 而机型号本身又把品牌写了一遍（`NIKON Z 8`、`Canon EOS R5`）。
+    /// 照字面拼就是「尼康 尼康 Z8」——所以先去后缀，机型号已经带品牌就只用机型号。
     public var cameraText: String? {
-        let parts = [cameraMake, cameraModel]
-            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        var seen = Set<String>()
-        let unique = parts.filter { seen.insert($0.lowercased()).inserted }
-        return unique.isEmpty ? nil : unique.joined(separator: " ")
+        let trimmed = cameraModel?.trimmingCharacters(in: .whitespaces)
+        let model = (trimmed?.isEmpty == false) ? trimmed : nil
+        guard let make = makeName else { return model }
+        guard let model else { return make }
+        if model.lowercased().hasPrefix(make.lowercased()) { return model }
+        return "\(make) \(model)"
     }
 
     /// 品牌名，用于「品牌字标」那一行（大写 + 加字距由模板控制）。
     /// 厂商字段常写成 `NIKON CORPORATION`、`Canon` 这类，这里只做规整。
-    public var brandText: String? {
-        guard let make = cameraMake?.trimmingCharacters(in: .whitespaces), !make.isEmpty else {
+    public var brandText: String? { makeName }
+
+    /// 规整过的厂商名：去掉公司后缀。
+    ///
+    /// EXIF 里同一个品牌写法很杂（`NIKON CORPORATION`、`RICOH IMAGING COMPANY, LTD.`、
+    /// `LEICA CAMERA AG`），后缀还要能连着剥几层，所以是循环而不是一次替换。
+    var makeName: String? {
+        guard var name = cameraMake?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return nil
         }
-        // 去掉常见的公司后缀，留下品牌本身
-        var name = make
-        for suffix in [" CORPORATION", " Corporation", " INC.", " Inc.", " CO.,LTD", " Co.,Ltd"] {
-            if name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+        let suffixes = [
+            " CORPORATION", " CORPORATE", " COMPANY, LTD.", " COMPANY, LTD",
+            " COMPANY", " IMAGING", " CAMERA AG", " CO.,LTD", " CO., LTD", " INC.", " INC", " AG"
+        ]
+        var stripped = true
+        while stripped {
+            stripped = false
+            for suffix in suffixes where name.uppercased().hasSuffix(suffix) {
+                name.removeLast(suffix.count)
+                name = name.trimmingCharacters(in: .whitespaces)
+                stripped = true
+            }
         }
         return name.isEmpty ? nil : name
     }

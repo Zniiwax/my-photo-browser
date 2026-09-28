@@ -55,14 +55,42 @@ final class FrameTests: XCTestCase {
     }
 
     func testCameraTextDeDuplicatesMakeAndModel() {
-        // 很多机型的 make 已经含在 model 里，不该出现「NIKON NIKON Z 8」
-        let info = FrameInfo(cameraMake: "NIKON CORPORATION", cameraModel: "NIKON Z 8")
-        XCTAssertEqual(info.cameraText, "NIKON CORPORATION NIKON Z 8")
-        // 品牌名会去掉公司后缀
-        XCTAssertEqual(info.brandText, "NIKON")
+        // 真实 EXIF 里两件事同时发生：厂商字段带公司后缀，机型号又把品牌写了一遍。
+        // 尼康是 NIKON CORPORATION + NIKON Z 8，佳能是 Canon + Canon EOS R5 ——
+        // 照字面拼就是「尼康 尼康 Z8」。
+        let nikon = FrameInfo(cameraMake: "NIKON CORPORATION", cameraModel: "NIKON Z 8")
+        XCTAssertEqual(nikon.cameraText, "NIKON Z 8")
+        XCTAssertEqual(nikon.brandText, "NIKON")
 
-        let duplicate = FrameInfo(cameraMake: "SONY", cameraModel: "SONY")
-        XCTAssertEqual(duplicate.cameraText, "SONY")
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "Canon", cameraModel: "Canon EOS R5").cameraText,
+            "Canon EOS R5")
+
+        // 机型号里没有品牌的照常拼起来。
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "SONY", cameraModel: "ILCE-7M4").cameraText,
+            "SONY ILCE-7M4")
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "Apple", cameraModel: "iPhone 15 Pro").cameraText,
+            "Apple iPhone 15 Pro")
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "FUJIFILM", cameraModel: "X-T5").cameraText,
+            "FUJIFILM X-T5")
+
+        // 公司后缀要能连着剥几层。
+        let ricoh = FrameInfo(cameraMake: "RICOH IMAGING COMPANY, LTD.", cameraModel: "GR III")
+        XCTAssertEqual(ricoh.brandText, "RICOH")
+        XCTAssertEqual(ricoh.cameraText, "RICOH GR III")
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "LEICA CAMERA AG", cameraModel: "LEICA M11").cameraText,
+            "LEICA M11")
+
+        // 只有一半信息、或者两边写成同一个词。
+        XCTAssertEqual(
+            FrameInfo(cameraMake: "SONY", cameraModel: "SONY").cameraText, "SONY")
+        XCTAssertEqual(FrameInfo(cameraModel: "ILCE-7M4").cameraText, "ILCE-7M4")
+        XCTAssertEqual(FrameInfo(cameraMake: "SONY").cameraText, "SONY")
+        XCTAssertNil(FrameInfo().cameraText)
     }
 
     /// 取不到值的占位符会让**整行**消失，而不是留下 `{lens_model}` 这种字面量。
