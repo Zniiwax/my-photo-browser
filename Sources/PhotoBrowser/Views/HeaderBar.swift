@@ -6,6 +6,7 @@ struct HeaderBar: View {
     @ObservedObject var state: AppState
     @State private var isHoveringTitle = false
     @State private var isLayoutPickerPresented = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -17,7 +18,11 @@ struct HeaderBar: View {
 
             Spacer(minLength: 8)
 
-            if state.isScanning {
+            searchField
+
+            if let progress = state.analysisProgress {
+                analysisIndicator(progress)
+            } else if state.isScanning {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 16, height: 16)
@@ -80,6 +85,70 @@ struct HeaderBar: View {
         .background(DS.Surface.card, in: Capsule())
         .overlay(Capsule().strokeBorder(DS.Surface.hairline))
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
+    }
+
+    /// 搜索框：中文词走标签映射（日落 / 花 / 月亮），英文直接写标签名，也会匹配文件名。
+    private var searchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(DS.Text.caption)
+                .foregroundStyle(.secondary)
+
+            TextField("搜内容：日落 / 花 / 月亮…", text: $state.searchText)
+                .textFieldStyle(.plain)
+                .font(DS.Text.primary)
+                .frame(width: 170)
+                .focused($searchFocused)
+                // 输入框里按 ⎋：先清空，再退出输入状态（不关窗口、不影响网格）。
+                .onExitCommand {
+                    if state.isSearching {
+                        state.searchText = ""
+                    } else {
+                        searchFocused = false
+                    }
+                }
+
+            if state.isSearching {
+                if !state.searchLabels.isEmpty {
+                    Text(state.searchLabels.prefix(2).joined(separator: "/"))
+                        .font(DS.Text.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                Button {
+                    state.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(DS.Text.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(DS.Surface.card, in: RoundedRectangle(cornerRadius: DS.Radius.small))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.small)
+                .strokeBorder(DS.Surface.hairline))
+        .onChange(of: state.searchFocusRequest) { _, _ in searchFocused = true }
+    }
+
+    /// 分析进度：n / 总数 + 一个可点的「停止」。
+    private func analysisIndicator(_ progress: (done: Int, total: Int)) -> some View {
+        HStack(spacing: 6) {
+            ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                .progressViewStyle(.linear)
+                .frame(width: 70)
+            Text("\(progress.done)/\(progress.total)")
+                .font(DS.Text.captionNumber)
+                .foregroundStyle(.secondary)
+            Button("停止") { state.cancelAnalysis() }
+                .buttonStyle(.link)
+                .font(DS.Text.caption)
+        }
+        .help("正在用本机 Vision 分析照片内容（离线，不联网）")
     }
 
     /// 常驻的排版入口。没选中照片时置灰 —— 用提示说明怎么开始选。
@@ -192,6 +261,9 @@ struct HeaderBar: View {
             if state.issueCount > 0 {
                 parts.append("\(state.issueCount) 个文件无法读取")
             }
+            if state.isSearching {
+                parts.append("搜到 \(state.displayItems.count) 张")
+            }
         }
         return parts.joined(separator: " · ")
     }
@@ -200,6 +272,12 @@ struct HeaderBar: View {
         Menu {
             Button("重新扫描") { state.rescan() }
                 .disabled(state.isScanning)
+
+            Button(state.isAnalyzing ? "停止分析" : "分析照片内容（AI 分类）") {
+                state.isAnalyzing ? state.cancelAnalysis() : state.analyzeLibrary()
+            }
+            .disabled(state.allItems.isEmpty)
+            .help("用本机 Vision 认一遍照片内容，之后就能按「日落 / 花 / 月亮」搜（离线，不联网）")
 
             Divider()
 

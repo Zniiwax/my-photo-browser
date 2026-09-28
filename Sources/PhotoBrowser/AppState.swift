@@ -126,6 +126,112 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - 搜索
+
+    /// 搜索框里的词。中文走标签映射（日落 / 花 / 月亮），英文可直接写标签名，
+    /// 顺带也会匹配文件名。
+    @Published var searchText: String = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            rebuildDisplay(applySort: true)
+            pruneSelectionToDisplay()
+        }
+    }
+
+    var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// ⌘F：把焦点送进搜索框。用一个自增值当信号，免得为了一个焦点把状态绑到 HeaderBar 外面。
+    @Published private(set) var searchFocusRequest = 0
+
+    func focusSearch() {
+        searchFocusRequest += 1
+    }
+
+    /// 搜索命中的标签（给界面提示用：中文词映射到了哪些英文标签）。
+    var searchLabels: [String] { SearchQuery.labels(for: searchText) }
+
+    // MARK: - AI 分类（离线）
+
+    /// 正在分析：`(已完成, 总数)`。nil = 没在跑。
+    @Published private(set) var analysisProgress: (done: Int, total: Int)?
+
+    private var analysisTask: Task<Void, Never>?
+
+    var isAnalyzing: Bool { analysisProgress != nil }
+
+    /// 把工作区里还没分析过的照片跑一遍分类。
+    ///
+    /// 为什么要「还没分析过的」：嵌入是每张一次性的成本，重扫时只处理新照片 ——
+    /// 否则每次选文件夹都要把整个库重算一遍。
+    func analyzeLibrary() {
+        guard let catalog, analysisTask == nil else { return }
+        // 只处理静态照片。视频要先抽一帧才能分类（AVAssetImageGenerator），那是另一件事 ——
+        // 现在把它们排除在队列外，否则每次都会把它们当成「没分析过」再跑一遍。
+        let pending = allItems.filter { item in
+            guard !item.kind.isVideo else { return false }
+            let record = visibleRecords[item.id] ?? catalog.record(for: item.id)
+            return (record?.labels.isEmpty ?? true)
+                || record?.labelsModelID != MediaCatalog.currentModelID
+        }
+        guard !pending.isEmpty else {
+            showBanner("照片都分析过了，没有新的。（视频暂不参与内容分类）")
+            return
+        }
+
+        analysisProgress = (0, pending.count)
+        DebugLog.log("开始分析 \(pending.count) 张")
+
+        analysisTask = Task { [weak self] in
+            var done = 0
+            var labeled = 0
+            // 一次 4 张：分类是 CPU/GPU 活，串行跑浪费机器（10 万张会是 70 分钟 vs 20 分钟），
+            // 但也不宜再高 —— 太高反而互相抢内存带宽，收益递减。
+            let chunkSize = 4
+            var start = 0
+
+            while start < pending.count {
+                if Task.isCancelled { break }
+                let chunk = Array(pending[start..<min(start + chunkSize, pending.count)])
+
+                // 分类 + 入库都在后台线程做完，主线程只拿回一个数字。
+                let written = await withTaskGroup(of: Bool.self) { group -> Int in
+                    for item in chunk {
+                        group.addTask(priority: .utility) {
+                            guard let result = PhotoClassifier.classify(url: item.url) else { return false }
+                            try? catalog.setLabels(
+                                result.labels, feature: result.feature, for: item.id)
+                            return true
+                        }
+                    }
+                    var count = 0
+                    for await wrote in group where wrote { count += 1 }
+                    return count
+                }
+
+                labeled += written
+                done += chunk.count
+                start += chunkSize
+                self?.analysisProgress = (done, pending.count)
+            }
+
+            guard let self else { return }
+            self.analysisTask = nil
+            self.analysisProgress = nil
+            self.rebuildDisplay(applySort: true)
+            let cancelled = Task.isCancelled
+            DebugLog.log("分析结束：处理 \(done) 张，写入 \(labeled) 张")
+            self.showBanner(cancelled
+                ? "已停止分析（分析了 \(done) 张）。"
+                : "分析完成：\(labeled) 张照片已可按内容搜索（视频暂不参与）。")
+        }
+    }
+
+    func cancelAnalysis() {
+        analysisTask?.cancel()
+    }
+
     /// 某一张的评分（没记录就是 0）。
     func rating(for itemID: String) -> Int { visibleRecords[itemID]?.rating ?? 0 }
 
@@ -729,6 +835,16 @@ final class AppState: ObservableObject {
         if filter.isActive, let catalog {
             let allowed = Set(catalog.matchingPaths(filter))
             items = items.filter { allowed.contains($0.id) }
+        }
+
+        // 搜索：标签（中文先过映射表）或文件名。
+        if isSearching, let catalog {
+            let wanted = searchLabels
+            let matched = Set(catalog.paths(matchingLabels: wanted))
+            let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            items = items.filter { item in
+                matched.contains(item.id) || item.fileName.lowercased().contains(needle)
+            }
         }
 
         if applySort {

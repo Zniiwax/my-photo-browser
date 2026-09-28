@@ -68,6 +68,10 @@ struct AppCommands: Commands {
             Button("关闭工作区") { state.closeFolder() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
                 .disabled(state.roots.isEmpty)
+
+            Button("搜索") { state.focusSearch() }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(state.allItems.isEmpty)
         }
         CommandGroup(after: .toolbar) {
             Toggle("工作区栏", isOn: Binding(

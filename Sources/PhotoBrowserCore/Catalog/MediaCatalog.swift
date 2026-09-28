@@ -127,6 +127,26 @@ public final class MediaCatalog: @unchecked Sendable {
         return result
     }
 
+    /// 命中这些标签的路径。**任一命中即可**（OR）—— 搜索时「花」会映射出
+    /// flower / sunflower 好几个标签，命中哪个都算；要「同时满足」请用 `matchingPaths`。
+    public func paths(matchingLabels labels: [String]) -> [String] {
+        guard !labels.isEmpty else { return [] }
+        var conditions: [String] = []
+        var bindings: [SQLiteDatabase.Value] = []
+        for label in labels {
+            conditions.append("(',' || labels || ',') LIKE ?")
+            bindings.append(.text("%,\(label),%"))
+        }
+        var paths: [String] = []
+        try? database.query(
+            "SELECT path FROM photo WHERE " + conditions.joined(separator: " OR ") + ";",
+            bindings
+        ) { row in
+            if let path = row.text(0) { paths.append(path) }
+        }
+        return paths
+    }
+
     public var count: Int {
         var value = 0
         try? database.query("SELECT count(*) FROM photo;") { value = $0.int(0) }

@@ -128,7 +128,15 @@ struct RootView: View {
     /// 所以这里要说清楚是「被藏起来了」，并给一个一步就能看到的出口。
     @ViewBuilder
     private var filteredEmptyState: some View {
-        if state.hiddenVideoCount > 0 {
+        if state.isSearching {
+            MessageStateView(
+                state: state,
+                symbol: "magnifyingglass",
+                title: "没有匹配的照片",
+                message: searchEmptyMessage,
+                primaryTitle: "清除搜索",
+                primaryAction: { state.searchText = "" })
+        } else if state.hiddenVideoCount > 0 {
             MessageStateView(
                 state: state,
                 symbol: "film.stack",
@@ -145,6 +153,16 @@ struct RootView: View {
                 primaryTitle: "回到全部素材",
                 primaryAction: { state.selectPath(nil) })
         }
+    }
+
+    /// 没搜到时给一句有用的：是没分析过，还是真没有。
+    private var searchEmptyMessage: String {
+        let labels = state.searchLabels
+        let hint = labels.isEmpty ? "" : "（映射到标签：\(labels.joined(separator: " / "))）"
+        return """
+        「\(state.searchText)」没有命中任何照片。\(hint)
+        按内容找照片需要先分析过：更多菜单 → 分析照片内容（AI 分类）。
+        """
     }
 
     @ViewBuilder
