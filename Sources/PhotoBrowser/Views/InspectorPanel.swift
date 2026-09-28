@@ -48,7 +48,7 @@ struct InspectorPanel: View {
 
     private func content(for item: MediaItem) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 thumbnail(for: item)
                 titleBlock(for: item)
                 ratingRow(for: item)
@@ -61,7 +61,7 @@ struct InspectorPanel: View {
                 }
 
                 ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(section.title)
                             .font(DS.Text.captionEmphasis)
                             .foregroundStyle(.secondary)
@@ -72,7 +72,9 @@ struct InspectorPanel: View {
                                 Text(row.label)
                                     .font(DS.Text.secondary)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 62, alignment: .leading)
+                                    // 只给标签留够宽度就好：留太宽，值那一列会飘到中间去，
+                                    // 整栏看着就散。
+                                    .frame(width: 54, alignment: .leading)
                                 Text(row.value)
                                     .font(DS.Text.primaryNumber)
                                     .textSelection(.enabled)
@@ -98,21 +100,42 @@ struct InspectorPanel: View {
         }
     }
 
+    /// 缩略图：一条**固定高度的预览带**，照片按自己的比例居中放在里面。
+    ///
+    /// 两个坑都踩过，记一下免得再回去：
+    /// - 「固定高度 + 填充」会把竖幅照片裁掉上下两头（挑片时看不全构图）；
+    /// - 「按比例出图 + 左对齐」变成贴着左边、右边空一大块，看着像没对齐。
+    /// 现在是整条带子铺满宽度、图在带子里居中 —— 宽度恒定（翻页时下面的内容不跳），
+    /// 照片又不被裁。
     private func thumbnail(for item: MediaItem) -> some View {
-        StudioThumbnail(url: item.url, maxPixelSize: 512)
-            .frame(height: 132)
-            .frame(maxWidth: .infinity)
+        let available = Self.width - 28          // 两侧 14pt 内边距
+        let maxHeight: CGFloat = 150
+        let aspect = min(max(item.layoutAspectRatio, 0.4), 3.0)
+        let width = min(available, maxHeight * aspect)
+        let height = width / aspect
+
+        return Rectangle()
+            .fill(DS.Surface.card)
+            .frame(height: maxHeight)
+            .overlay {
+                StudioThumbnail(url: item.url, maxPixelSize: 512)
+                    .frame(width: width, height: height)
+            }
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
                     .stroke(DS.Surface.hairline, lineWidth: 0.5))
+            .contentShape(Rectangle())
+            .onTapGesture { state.openViewer(itemID: item.id) }
+            .help("点开看大图")
     }
 
     private func titleBlock(for item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.fileName)
                 .font(DS.Text.primaryEmphasis)
-                .lineLimit(3)
+                .lineLimit(2)
+                .truncationMode(.middle)
                 .textSelection(.enabled)
             HStack(spacing: 6) {
                 Text(item.kind.badgeText.isEmpty ? "照片" : item.kind.badgeText)
@@ -126,11 +149,13 @@ struct InspectorPanel: View {
     }
 
     /// 评分与旗标。鼠标党的入口 —— 键盘党用 0–5 / P / X。
+    ///
+    /// 收成**一条**控制带：之前星号和旗标分居两端、中间空一大块，看着像两组不相干的东西。
     private func ratingRow(for item: MediaItem) -> some View {
         let rating = state.rating(for: item.id)
         let flag = state.flag(for: item.id)
-        return HStack(spacing: 10) {
-            HStack(spacing: 2) {
+        return HStack(spacing: 8) {
+            HStack(spacing: 3) {
                 ForEach(1...5, id: \.self) { index in
                     Button {
                         // 再点同一档 = 取消（和 Lightroom 一致）
@@ -138,7 +163,7 @@ struct InspectorPanel: View {
                         state.setRating(index == rating ? 0 : index)
                     } label: {
                         Image(systemName: index <= rating ? "star.fill" : "star")
-                            .font(.system(size: 13))
+                            .font(.system(size: 11))
                             .foregroundStyle(index <= rating ? Color.yellow : Color.secondary)
                     }
                     .buttonStyle(.plain)
@@ -146,14 +171,14 @@ struct InspectorPanel: View {
                 }
             }
 
-            Spacer(minLength: 0)
+            Divider().frame(height: 12)
 
             Button {
                 state.selectOnlyForRating(item.id)
                 state.setFlag(flag == .pick ? .none : .pick)
             } label: {
                 Image(systemName: flag == .pick ? "flag.fill" : "flag")
-                    .font(DS.Text.icon)
+                    .font(.system(size: 11))
                     .foregroundStyle(flag == .pick ? Color.green : Color.secondary)
             }
             .buttonStyle(.plain)
@@ -164,13 +189,17 @@ struct InspectorPanel: View {
                 state.setFlag(flag == .reject ? .none : .reject)
             } label: {
                 Image(systemName: flag == .reject ? "flag.slash.fill" : "flag.slash")
-                    .font(DS.Text.icon)
+                    .font(.system(size: 11))
                     .foregroundStyle(flag == .reject ? Color.red : Color.secondary)
             }
             .buttonStyle(.plain)
             .help("淘汰（X）")
+
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(DS.Surface.card, in: RoundedRectangle(cornerRadius: DS.Radius.small))
     }
 
     // MARK: - 信息行
