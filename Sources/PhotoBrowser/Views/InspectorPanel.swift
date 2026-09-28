@@ -48,8 +48,9 @@ struct InspectorPanel: View {
 
     private func content(for item: MediaItem) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 thumbnail(for: item)
+                    .padding(.bottom, 2)
                 titleBlock(for: item)
                 ratingRow(for: item)
 
@@ -61,7 +62,7 @@ struct InspectorPanel: View {
                 }
 
                 ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text(section.title)
                             .font(DS.Text.captionEmphasis)
                             .foregroundStyle(.secondary)
@@ -106,17 +107,23 @@ struct InspectorPanel: View {
     /// - 「固定高度 + 填充」会把竖幅照片裁掉上下两头（挑片时看不全构图）；
     /// - 「按比例出图 + 左对齐」变成贴着左边、右边空一大块，看着像没对齐。
     /// 现在是整条带子铺满宽度、图在带子里居中 —— 宽度恒定（翻页时下面的内容不跳），
-    /// 照片又不被裁。
+    /// 照片又不被裁。图**不顶边**：带子里留 10pt 内边距，否则竖幅照片会上下贴死，
+    /// 看起来像被压扁了。
     private func thumbnail(for item: MediaItem) -> some View {
         let available = Self.width - 28          // 两侧 14pt 内边距
-        let maxHeight: CGFloat = 150
+        let bandHeight: CGFloat = 150
+        let inset: CGFloat = 10
         let aspect = min(max(item.layoutAspectRatio, 0.4), 3.0)
-        let width = min(available, maxHeight * aspect)
-        let height = width / aspect
+        var width = available - inset * 2
+        var height = width / aspect
+        if height > bandHeight - inset * 2 {
+            height = bandHeight - inset * 2
+            width = height * aspect
+        }
 
         return Rectangle()
             .fill(DS.Surface.card)
-            .frame(height: maxHeight)
+            .frame(height: bandHeight)
             .overlay {
                 StudioThumbnail(url: item.url, maxPixelSize: 512)
                     .frame(width: width, height: height)
