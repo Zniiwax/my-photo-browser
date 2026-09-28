@@ -157,6 +157,24 @@ final class AppState: ObservableObject {
         quickLookItemID = nil
     }
 
+    /// 浮层里翻上一张 / 下一张。
+    ///
+    /// **不动选中、不动网格滚动** —— 这正是浮层和查看器的分工：
+    /// 「连拍里快速过一遍，但我还没决定要选哪张」（要决定时按回车进查看器）。
+    func quickLookAdvance(by offset: Int) {
+        guard let quickLookItemID,
+              let index = displayItems.firstIndex(where: { $0.id == quickLookItemID }) else { return }
+        let next = min(max(index + offset, 0), displayItems.count - 1)
+        self.quickLookItemID = displayItems[next].id
+    }
+
+    /// 浮层里这张在网格中的位置（`n / 总数`），浮层底部用。
+    var quickLookPosition: (number: Int, total: Int)? {
+        guard let quickLookItemID,
+              let index = displayItems.firstIndex(where: { $0.id == quickLookItemID }) else { return nil }
+        return (index + 1, displayItems.count)
+    }
+
     /// 左侧工作区栏是否显示。窄窗口下可以收起来。
     @Published var showSidebar: Bool {
         didSet {
