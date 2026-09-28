@@ -12,7 +12,9 @@ import PhotoBrowserCore
 struct InspectorPanel: View {
     @ObservedObject var state: AppState
 
-    static let width: CGFloat = 272
+    static let width: CGFloat = 284
+    /// 栏内左右留白。14 太贴边（文字像顶着边框），18 才有一条像样的边距。
+    static let horizontalPadding: CGFloat = 18
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,9 +50,10 @@ struct InspectorPanel: View {
 
     private func content(for item: MediaItem) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 thumbnail(for: item)
-                    .padding(.bottom, 2)
+                    // 预览带到文件名之间再单独多让一点：这一处最容易显得「文字顶着图」。
+                    .padding(.bottom, 6)
                 titleBlock(for: item)
                 ratingRow(for: item)
 
@@ -95,39 +98,33 @@ struct InspectorPanel: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// 缩略图：一条**固定高度的预览带**，照片按自己的比例居中放在里面。
+    /// 缩略图：按照片自己的比例缩放后居中，外面**不套方块**。
     ///
-    /// 两个坑都踩过，记一下免得再回去：
-    /// - 「固定高度 + 填充」会把竖幅照片裁掉上下两头（挑片时看不全构图）；
-    /// - 「按比例出图 + 左对齐」变成贴着左边、右边空一大块，看着像没对齐。
-    /// 现在是整条带子铺满宽度、图在带子里居中 —— 宽度恒定（翻页时下面的内容不跳），
-    /// 照片又不被裁。图**不顶边**：带子里留 10pt 内边距，否则竖幅照片会上下贴死，
-    /// 看起来像被压扁了。
+    /// 这一处反复改过，把结论记下来：
+    /// - 「固定高度 + 填充」会把竖幅照片裁掉上下两头，挑片时看不全构图；
+    /// - 给图套一层底色方块（预览带）反而更糟：方块本身就是一条可见的边，
+    ///   文字紧贴着它，看起来像被框住、被压扁；
+    /// - 只按比例出图 + 左对齐也不行，图会贴着左边、右边空一大块。
+    /// 所以：**按比例、居中、不套框**，只在上下留出固定高度，翻页时下面的内容不会跳。
     private func thumbnail(for item: MediaItem) -> some View {
-        let available = Self.width - 28          // 两侧 14pt 内边距
-        let bandHeight: CGFloat = 150
-        let inset: CGFloat = 10
+        let available = Self.width - Self.horizontalPadding * 2
+        let maxHeight: CGFloat = 150
         let aspect = min(max(item.layoutAspectRatio, 0.4), 3.0)
-        var width = available - inset * 2
+        var width = available
         var height = width / aspect
-        if height > bandHeight - inset * 2 {
-            height = bandHeight - inset * 2
+        if height > maxHeight {
+            height = maxHeight
             width = height * aspect
         }
 
-        return Rectangle()
-            .fill(DS.Surface.card)
-            .frame(height: bandHeight)
-            .overlay {
-                StudioThumbnail(url: item.url, maxPixelSize: 512)
-                    .frame(width: width, height: height)
-            }
+        return StudioThumbnail(url: item.url, maxPixelSize: 512)
+            .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
@@ -135,6 +132,9 @@ struct InspectorPanel: View {
             .contentShape(Rectangle())
             .onTapGesture { state.openViewer(itemID: item.id) }
             .help("点开看大图")
+            // 固定高度占位（图本身居中）：宽度和高度随照片比例变，但这一段的高度恒定。
+            .frame(height: maxHeight)
+            .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private func titleBlock(for item: MediaItem) -> some View {
@@ -204,9 +204,8 @@ struct InspectorPanel: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(DS.Surface.card, in: RoundedRectangle(cornerRadius: DS.Radius.small))
+        // 不加底色条：套上底色就多出一条可见的边，紧挨着的文字看着像被框住。
+        .padding(.vertical, 2)
     }
 
     // MARK: - 信息行
