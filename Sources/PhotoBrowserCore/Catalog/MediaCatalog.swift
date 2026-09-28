@@ -12,7 +12,9 @@ public final class MediaCatalog: @unchecked Sendable {
     public static let currentModelID = "vision-classify-r2"
 
     private let database: SQLiteDatabase
-    private static let schemaVersion = 1
+    /// v2 删掉了没人读的 `photo_label`（FTS5）表 —— 它每次写入都要维护，却从来没被查询过，
+    /// 白白让标签存储翻倍、每次写多两条语句。搜索走的是 `photo.labels` 列。
+    private static let schemaVersion = 2
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(
@@ -50,10 +52,9 @@ public final class MediaCatalog: @unchecked Sendable {
         """)
         try database.execute("CREATE INDEX IF NOT EXISTS photo_rating ON photo(rating);")
         try database.execute("CREATE INDEX IF NOT EXISTS photo_flag ON photo(flag);")
-        // 标签是逗号分隔的小集合，用 FTS5 让「按标签找」不用全表扫。
-        try database.execute("""
-        CREATE VIRTUAL TABLE IF NOT EXISTS photo_label USING fts5(path UNINDEXED, labels);
-        """)
+        if database.userVersion < 2 {
+            try database.execute("DROP TABLE IF EXISTS photo_label;")
+        }
         database.userVersion = Self.schemaVersion
     }
 
@@ -115,16 +116,6 @@ public final class MediaCatalog: @unchecked Sendable {
             if let path = row.text(0) { paths.append(path) }
         }
         return paths
-    }
-
-    /// 所有存过标签的路径 + 它们的标签（搜索框做中文词匹配时用）。
-    public func labeledPaths() -> [String: [String]] {
-        var result: [String: [String]] = [:]
-        try? database.query("SELECT path, labels FROM photo WHERE labels <> '';") { row in
-            guard let path = row.text(0), let labels = row.text(1) else { return }
-            result[path] = Self.decodeLabels(labels)
-        }
-        return result
     }
 
     /// 命中这些标签的路径。**任一命中即可**（OR）—— 搜索时「花」会映射出
@@ -230,7 +221,6 @@ public final class MediaCatalog: @unchecked Sendable {
             let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
             let bindings = slice.map { SQLiteDatabase.Value.text($0) }
             try database.run("DELETE FROM photo WHERE path IN (\(placeholders));", bindings)
-            try database.run("DELETE FROM photo_label WHERE path IN (\(placeholders));", bindings)
         }
     }
 
@@ -238,7 +228,6 @@ public final class MediaCatalog: @unchecked Sendable {
         let labelsText = record.labels.joined(separator: ",")
         if record.isEmpty {
             try database.run("DELETE FROM photo WHERE path = ?;", [.text(record.path)])
-            try database.run("DELETE FROM photo_label WHERE path = ?;", [.text(record.path)])
             return
         }
         try database.run("""
@@ -258,11 +247,6 @@ public final class MediaCatalog: @unchecked Sendable {
             record.labelsModelID.map { SQLiteDatabase.Value.text($0) } ?? .null,
             .real(record.updated.timeIntervalSince1970)
         ])
-        try database.run("DELETE FROM photo_label WHERE path = ?;", [.text(record.path)])
-        if !labelsText.isEmpty {
-            try database.run("INSERT INTO photo_label(path, labels) VALUES(?, ?);",
-                             [.text(record.path), .text(labelsText)])
-        }
     }
 
     // MARK: - 行 → 记录

@@ -133,6 +133,16 @@ struct HeaderBar: View {
             RoundedRectangle(cornerRadius: DS.Radius.small)
                 .strokeBorder(DS.Surface.hairline))
         .onChange(of: state.searchFocusRequest) { _, _ in searchFocused = true }
+        .onAppear {
+            // 搜索框是顶栏里第一个可聚焦控件，启动时会被系统自动选中 ——
+            // 那之后方向键、0–5、P/X 全都进了搜索框，网格看起来像「键盘失灵」。
+            // 启动时主动把焦点交还给窗口，用户点进搜索框时才归它。
+            DispatchQueue.main.async {
+                if NSApp.keyWindow?.firstResponder is NSTextView {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                }
+            }
+        }
     }
 
     /// 分析进度：n / 总数 + 一个可点的「停止」。

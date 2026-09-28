@@ -27,7 +27,10 @@ struct InspectorPanel: View {
         .frame(width: Self.width)
         .background(DS.Surface.panel)
         // 换一张就重新读（AppState 里有缓存，来回点不会重复解析）。
-        .task(id: state.focusedItem?.id) { state.loadInspectorDetails() }
+        .task(id: state.focusedItem?.id) {
+            if let id = state.focusedItem?.id { state.requestRecord(for: id) }
+            state.loadInspectorDetails()
+        }
     }
 
     private var placeholder: some View {

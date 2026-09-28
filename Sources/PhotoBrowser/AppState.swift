@@ -111,7 +111,7 @@ final class AppState: ObservableObject {
     /// 照片该怎么看还怎么看（索引是附加价值，不该成为单点故障）。
     private(set) var catalog: MediaCatalog?
 
-    /// 网格里看得见的那几张的评分 / 旗标。
+    /// 网格里出现的那些格子的评分 / 旗标（只装**真正出现在屏幕上过**的，有上限）。
     @Published private(set) var visibleRecords: [String: PhotoRecord] = [:]
 
     /// 筛选条件（星级 / 旗标 / 标签），改完立刻重新筛。
@@ -262,6 +262,8 @@ final class AppState: ObservableObject {
     private func applyRecordChange(to itemIDs: [String], _ change: (inout PhotoRecord) -> Void) {
         guard let catalog, !itemIDs.isEmpty else { return }
         try? catalog.update(paths: itemIDs, change)
+        // 立刻更新内存里那一份，格子上的星标马上跟着变。
+        cacheRecords(catalog.records(for: itemIDs), queried: itemIDs)
         // 记录变了，网格和筛选结果都可能跟着变（比如按「≥3 星」筛着，改成了 2 星就该消失）。
         rebuildDisplay(applySort: true)
         pruneSelectionToDisplay()
@@ -269,12 +271,45 @@ final class AppState: ObservableObject {
         loadInspectorDetails()
     }
 
-    private func reloadVisibleRecords() {
-        guard let catalog, !displayItems.isEmpty else {
-            visibleRecords = [:]
-            return
+    /// 某个格子出现在屏幕上：需要它的评分 / 旗标就去取。
+    ///
+    /// 为什么按需取：以前是一次性把**整个显示列表**的记录读进来 —— 5 万张就是 5 万条常驻，
+    /// 而且每次重建（扫描期间每批一次）都要重查一遍。现在只有真正滚到的那些才会被读，
+    /// 而且是攒 40ms 批量查一次（一格一查更糟）。
+    func requestRecord(for itemID: String) {
+        guard catalog != nil, visibleRecords[itemID] == nil else { return }
+        pendingRecordIDs.insert(itemID)
+        scheduleRecordLoad()
+    }
+
+    private func scheduleRecordLoad() {
+        recordLoadTask?.cancel()
+        recordLoadTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard let self, !Task.isCancelled, let catalog = self.catalog else { return }
+            let ids = Array(self.pendingRecordIDs)
+            self.pendingRecordIDs.removeAll()
+            guard !ids.isEmpty else { return }
+            self.cacheRecords(catalog.records(for: ids), queried: ids)
         }
-        visibleRecords = catalog.records(for: displayItems.map(\.id))
+    }
+
+    /// 把查回来的记录放进缓存（没有记录的从缓存里去掉），并按上限淘汰最旧的。
+    private func cacheRecords(_ records: [String: PhotoRecord], queried ids: [String]) {
+        for id in ids {
+            if let record = records[id] {
+                if visibleRecords[id] == nil { recordOrder.append(id) }
+                visibleRecords[id] = record
+            } else {
+                visibleRecords.removeValue(forKey: id)
+            }
+        }
+        guard visibleRecords.count > Self.recordCacheLimit else { return }
+        var excess = visibleRecords.count - Self.recordCacheLimit
+        while excess > 0, !recordOrder.isEmpty {
+            let id = recordOrder.removeFirst()
+            if visibleRecords.removeValue(forKey: id) != nil { excess -= 1 }
+        }
     }
 
     func loadInspectorDetails() {
@@ -296,6 +331,11 @@ final class AppState: ObservableObject {
                 fileSize: item.fileSize,
                 fileDate: item.fileDate)
             guard let self, !Task.isCancelled else { return }
+            // 和查看器一样设个上限：不加的话，挑片时一张张点过去，
+            // 每张的 EXIF 都留着，几十万张就是白占几十 MB。
+            if self.inspectorDetailsCache.count >= Self.inspectorCacheLimit {
+                self.inspectorDetailsCache.removeAll()
+            }
             self.inspectorDetailsCache[item.id] = loaded
             // 连着按方向键时会连开好几个读取：只有还停在同一张上才写进 UI，
             // 否则慢的那个回来会把已经换过去的内容盖掉。
@@ -398,6 +438,19 @@ final class AppState: ObservableObject {
     private var scannedFolders: [String] = []
     private var inspectorTask: Task<Void, Never>?
     private var inspectorDetailsCache: [String: MediaDetails] = [:]
+    /// 右栏 EXIF 缓存上限（和查看器的 40 条一个量级）。
+    private static let inspectorCacheLimit = 40
+    /// 评分 / 旗标缓存的上限：够铺满好几屏，又不至于跟着滚动无限长。
+    private static let recordCacheLimit = 3000
+    private var recordOrder: [String] = []
+    private var pendingRecordIDs: Set<String> = []
+    private var recordLoadTask: Task<Void, Never>?
+    /// 扫描期间的重建节流。
+    private static let scanRefreshInterval = Duration.milliseconds(250)
+    private var scanRefreshTask: Task<Void, Never>?
+    private var needsScanRefresh = false
+    /// 还有多少批元数据没读完（决定节流什么时候停）。
+    private var pendingMetadataBatches = 0
     /// 「刚才那一下点的是谁、什么时候」—— 用来自己认双击（见 `handleCellTap`）。
     private var lastClickItemID: String?
     private var lastClickTime: TimeInterval = 0
@@ -746,6 +799,10 @@ final class AppState: ObservableObject {
     private func stopCurrentScan() {
         scanTask?.cancel()
         scanTask = nil
+        stopDisplayRefresh()
+        // 被取消的元数据任务不会再回来把计数减掉，这里手动归零，
+        // 否则节流器会以为自己还在等元数据、一直空转。
+        pendingMetadataBatches = 0
         for task in metadataTasks { task.cancel() }
         metadataTasks.removeAll()
         isScanning = false
@@ -787,7 +844,7 @@ final class AppState: ObservableObject {
             allItems.append(item)
             counts.add(item.kind)
         }
-        rebuildDisplay(applySort: false)
+        scheduleDisplayRefresh()
         resolveMetadata(for: fresh)
     }
 
@@ -859,7 +916,45 @@ final class AppState: ObservableObject {
         // 注意：MediaItem 只按 id 判等，因此这里不能做去重判断，
         // 否则解析出尺寸 / 时长后 UI 不会刷新。
         displayItems = items
-        reloadVisibleRecords()
+    }
+
+    /// 加载期间（扫描 + 元数据补齐）的刷新节流。
+    ///
+    /// 原来每读进一批（48 张）就整体重建一次：统计 + 目录树 + 过滤 + 排序 + 读一遍评分标签。
+    /// 照片一多就是平方级的活：10 万张要重建两千次，每次重算 10 万条、还要重排一次序。
+    /// 扫描结束后元数据还会陆续回来（那边一批同样触发一次重排），所以这里是
+    /// 「扫描中**或**还有元数据没读完」都走节流，两者都结束才定稿一次。
+    /// 观感上反而更稳：不再一批一跳。
+    private func scheduleDisplayRefresh() {
+        needsScanRefresh = true
+        guard scanRefreshTask == nil else { return }
+        scanRefreshTask = Task { [weak self] in
+            defer { self?.scanRefreshTask = nil }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.scanRefreshInterval)
+                guard let self, !Task.isCancelled else { return }
+                guard self.isScanning || self.pendingMetadataBatches > 0 else { return }
+                if self.needsScanRefresh {
+                    self.needsScanRefresh = false
+                    // 扫描期间先不排序（避免边读边跳），扫描结束后每次刷新都带着排序 ——
+                    // 否则元数据补齐那段时间会看到「先变回扫描顺序、最后再跳一次」。
+                    self.rebuildDisplay(applySort: !self.isScanning)
+                }
+            }
+        }
+    }
+
+    private func stopDisplayRefresh() {
+        scanRefreshTask?.cancel()
+        scanRefreshTask = nil
+        needsScanRefresh = false
+    }
+
+    /// 元数据全部读完：定稿一次（按拍摄时间排序），然后停掉节流。
+    private func finishLoadingRefresh() {
+        guard !isScanning, pendingMetadataBatches == 0 else { return }
+        stopDisplayRefresh()
+        rebuildDisplay(applySort: true)
     }
 
     // MARK: - 元数据（渐进解析，不阻塞 UI）
@@ -867,11 +962,14 @@ final class AppState: ObservableObject {
     private func resolveMetadata(for batch: [MediaItem]) {
         let entries = batch.map { (id: $0.id, url: $0.url, kind: $0.kind) }
         let generation = scanGeneration
+        pendingMetadataBatches += 1
 
         let task = Task { [weak self] in
             let results = await Self.resolveMetadata(entries: entries)
             guard let self, !Task.isCancelled, generation == self.scanGeneration else { return }
             self.applyMetadata(results)
+            self.pendingMetadataBatches -= 1
+            self.finishLoadingRefresh()
         }
         metadataTasks.append(task)
         if metadataTasks.count > 256 {
@@ -924,7 +1022,7 @@ final class AppState: ObservableObject {
 
         guard changed else { return }
         // 扫描结束后才按拍摄时间重排，避免扫描期间跳动。
-        rebuildDisplay(applySort: !isScanning)
+        scheduleDisplayRefresh()
     }
 
     // MARK: - 瀑布流选择

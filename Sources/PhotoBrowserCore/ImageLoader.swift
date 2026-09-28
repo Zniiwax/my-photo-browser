@@ -8,11 +8,20 @@ public enum ImageLoader {
     public static let defaultMaxPixelSize = 6144
 
     /// 最近查看过的几张原图，让上一张/下一张切换是瞬时的。
+    ///
+    /// 两个上限都要有：只限张数是不够的 —— 一张 6144px 的原图解码后约 100 MB，
+    /// 12 张就是 1.2 GB。按字节卡住之后，碰上大图会先丢旧的，而不是一路涨上去。
     private static let cache: NSCache<NSString, CGImageBox> = {
         let cache = NSCache<NSString, CGImageBox>()
         cache.countLimit = 12
+        cache.totalCostLimit = 256 * 1024 * 1024
         return cache
     }()
+
+    /// 一张解码后的图占多少字节（RGBA，每像素 4 字节）。
+    static func byteCost(of image: CGImage) -> Int {
+        image.bytesPerRow * image.height
+    }
 
     public static func cachedImage(url: URL) -> CGImage? {
         cache.object(forKey: url.path as NSString)?.image
@@ -24,7 +33,10 @@ public enum ImageLoader {
             loadImageSync(url: url, maxPixelSize: maxPixelSize)
         }.value
         if let image {
-            cache.setObject(CGImageBox(image), forKey: url.path as NSString)
+            cache.setObject(
+                CGImageBox(image),
+                forKey: url.path as NSString,
+                cost: byteCost(of: image))
         }
         return image
     }

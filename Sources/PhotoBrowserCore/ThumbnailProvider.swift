@@ -19,6 +19,9 @@ public final class ThumbnailProvider: @unchecked Sendable {
 
     public init(memoryLimit: Int = 500) {
         cache.countLimit = memoryLimit
+        // 光限张数不够：2048 档一张就是 16 MB，500 张封顶 8 GB。
+        // 按字节卡住，超了先丢最旧的（缩略图丢了重新生成，代价很小）。
+        cache.totalCostLimit = 512 * 1024 * 1024
     }
 
     /// 选择最接近需求的缓存档位。
@@ -60,7 +63,10 @@ public final class ThumbnailProvider: @unchecked Sendable {
         }
 
         if let image {
-            cache.setObject(CGImageBox(image), forKey: key as NSString)
+            cache.setObject(
+                CGImageBox(image),
+                forKey: key as NSString,
+                cost: ImageLoader.byteCost(of: image))
         }
         return image
     }

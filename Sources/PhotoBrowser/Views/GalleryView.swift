@@ -88,6 +88,8 @@ struct GalleryView: View {
                                             rating: state.rating(for: cell.item.id),
                                             flag: state.flag(for: cell.item.id))
                                         .id(cell.item.id)
+                                        // 格子滚进屏幕时才去取它的评分 / 旗标（只读看得见的那些）。
+                                        .onAppear { state.requestRecord(for: cell.item.id) }
                                         // 只挂**一个**单击手势：单击立刻选中，第二下由 AppState
                                         // 自己按系统双击间隔认出来（见 `handleCellTap`）。
                                         //
