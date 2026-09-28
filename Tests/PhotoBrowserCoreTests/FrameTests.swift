@@ -498,4 +498,97 @@ final class FrameTests: XCTestCase {
         // soloAnchor 把它改成 center（0.5），于是落到 1164.5。
         XCTAssertEqual(exifLine?.anchorPoint.y ?? 0, 1164.5, accuracy: 1)
     }
+
+    // MARK: - 手写贴纸
+
+    /// 一张「手写稿」：纸面不是纯白（模拟生图模型输出的灰白底），
+    /// 上面有一团纯黑的墨和一笔中灰的飞白。
+    private func handwritingSample() -> CGImage {
+        let width = 200, height = 100
+        let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(LayoutColor.black.cgColor)
+        context.fill(CGRect(x: 40, y: 40, width: 60, height: 20))
+        context.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+        context.fill(CGRect(x: 120, y: 40, width: 40, height: 20))
+        return context.makeImage()!
+    }
+
+    /// 抠图：墨的浓淡要变成 alpha 的浓淡，纸面（含灰白底）要全透明，还要裁到墨迹范围。
+    func testMatteTurnsInkDensityIntoAlpha() {
+        guard let matted = HandwritingMatte.matte(handwritingSample()) else {
+            return XCTFail("抠图返回了 nil")
+        }
+        let pixels = Self.rgba(of: matted)
+
+        // 裁边：墨迹本身 120×20，四边各留 1.5% × 200 = 3px。
+        XCTAssertEqual(matted.width, 126, accuracy: 3)
+        XCTAssertEqual(matted.height, 26, accuracy: 3)
+
+        var alphaValues: [UInt8] = []
+        for index in stride(from: 3, to: pixels.count, by: 4) {
+            alphaValues.append(pixels[index])
+        }
+        let peak = alphaValues.max() ?? 0
+        // 纯黑的墨要拉满
+        XCTAssertEqual(peak, 255, "最深的墨应该是满 alpha")
+        // 中灰那一笔要变成半透明，而不是被二值化成 0 或 255 —— 飞白就靠这个
+        let translucent = alphaValues.filter { $0 > 20 && $0 < 235 }
+        XCTAssertFalse(translucent.isEmpty, "灰笔应该留下半透明像素")
+        // 纸面（含那层灰白底）必须全透明，否则贴上去会带一块灰底
+        XCTAssertTrue(alphaValues.contains(0), "纸面应该被抠干净")
+
+        // 预乘黑：颜色通道都是 0，只有 alpha 有值
+        XCTAssertTrue(pixels.enumerated().allSatisfy { $0.offset % 4 == 3 || $0.element == 0 },
+                      "抠图结果应该是预乘黑")
+    }
+
+    /// 整页空白（比如生成失败、或者用户选错了图）要报失败，不能贴一张空图上去。
+    func testMatteRejectsABlankPage() {
+        let context = CGContext(
+            data: nil, width: 60, height: 40,
+            bitsPerComponent: 8, bytesPerRow: 60 * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        XCTAssertNil(HandwritingMatte.matte(context.makeImage()!))
+    }
+
+    /// 贴纸摆在留白里，尺寸按宽高比算，且不许出画布。
+    func testStickerIsPlacedInsideTheFrame() {
+        var options = LayoutOptions.defaults(for: .frame)
+        options.frameTemplateID = "bar-id"
+        options.frameInfo = sony
+        options.sticker = LayoutSticker(
+            id: "手写贴纸", aspect: 4,
+            anchor: .bottom(.center, .center, inset: 0.05), size: 0.06)
+        let photo = solidImage(width: 1600, height: 1067)
+        let plan = LayoutPlanner.plan(kind: .frame, options: options, sources: [photo])
+        let placement = try! XCTUnwrap(plan?.frameStickers.first)
+
+        XCTAssertEqual(placement.rect.width / placement.rect.height, 4, accuracy: 0.01)
+        XCTAssertEqual(placement.rect.height, 0.06 * 1067 * 1.5, accuracy: 1)
+        XCTAssertTrue(
+            CGRect(origin: .zero, size: plan!.canvasSize).contains(placement.visualRect),
+            "贴纸出画布了：\(FrameAudit.describe(placement.visualRect))")
+    }
+
+    /// 取一张图的 RGBA 字节（统一转成预乘 RGBA8，方便按下标断言）。
+    private static func rgba(of image: CGImage) -> [UInt8] {
+        let width = image.width, height = image.height
+        let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let buffer = context.data!.assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: buffer, count: width * height * 4))
+    }
 }

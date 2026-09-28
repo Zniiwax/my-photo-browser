@@ -509,6 +509,194 @@ struct LayoutStudioView: View {
         }
 
         slider("留白", value: $model.options.frameMarginScale, range: 0.5...1.8, format: percent)
+
+        stickerOptions
+    }
+
+    // MARK: - 手写贴纸
+
+    /// 贴纸位置：九宫格。上/下两排落在留白里，中间那排压在照片上。
+    private static let stickerSlots: [FrameAnchor] = [
+        FrameAnchor(region: .top, align: .start, position: .center, inset: 0.05),
+        FrameAnchor(region: .top, align: .center, position: .center, inset: 0.05),
+        FrameAnchor(region: .top, align: .end, position: .center, inset: 0.05),
+        FrameAnchor(region: .full, align: .start, position: .at(0.5), inset: 0.05),
+        FrameAnchor(region: .full, align: .center, position: .at(0.5), inset: 0.05),
+        FrameAnchor(region: .full, align: .end, position: .at(0.5), inset: 0.05),
+        FrameAnchor(region: .bottom, align: .start, position: .center, inset: 0.055),
+        FrameAnchor(region: .bottom, align: .center, position: .center, inset: 0.055),
+        FrameAnchor(region: .bottom, align: .end, position: .center, inset: 0.055)
+    ]
+
+    /// 贴纸可选的颜色。手写贴纸基本就是墨、白、金这三种。
+    ///
+    /// 金色用经典金属金 #D4AF37（饱和度 74%）。原来那个 #C8A96A 饱和度只有 47%，
+    /// 落在照片上其实是米卡其色，不是金 —— 金标模板那个 #B08D4C 是给白底字标用的老金，
+    /// 更暗，压在照片上也不合适。
+    private static let stickerTints: [LayoutColor] = [
+        .frameInk,
+        .white,
+        LayoutColor(red: 0xD4, green: 0xAF, blue: 0x37)
+    ]
+
+    @ViewBuilder
+    private var stickerOptions: some View {
+        section("手写贴纸") {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                if model.stickerImage == nil {
+                    Button {
+                        model.chooseStickerFile()
+                    } label: {
+                        Label("选择手写图…", systemImage: "signature")
+                            .font(DS.Text.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+
+                    Text("白底黑字的手写图（照片 / 扫描 / 截图都行），本地抠成透明再贴上去。不联网。")
+                        .font(DS.Text.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    stickerThumbnailRow
+                    stickerPositionGrid
+                    slider("大小", value: Binding(
+                        get: { model.options.sticker?.size ?? 0.055 },
+                        set: { model.setStickerSize($0) }),
+                        range: 0.02...0.16) { String(format: "%.1f%%", $0 * 100) }
+                    slider("不透明度", value: Binding(
+                        get: { model.options.sticker?.opacity ?? 1 },
+                        set: { model.setStickerOpacity($0) }),
+                        range: 0.2...1, format: percent)
+                    stickerTintRow
+
+                    if let warning = model.stickerWarning {
+                        Text(warning)
+                            .font(DS.Text.caption)
+                            .foregroundStyle(Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if let status = model.stickerStatus {
+                    Text(status)
+                        .font(DS.Text.caption)
+                        .foregroundStyle(Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    /// 素材缩略图 + 换 / 移除。
+    private var stickerThumbnailRow: some View {
+        HStack(spacing: DS.Space.s) {
+            if let image = model.stickerImage {
+                // 抠图结果是黑字透明，垫一层浅色才看得见。
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 60, height: 34)
+                    .overlay {
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .padding(2)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
+            }
+            Text(model.stickerName ?? "手写贴纸")
+                .font(DS.Text.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            Button {
+                model.chooseStickerFile()
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").font(DS.Text.glyph)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("换一张")
+
+            Button {
+                model.removeSticker()
+            } label: {
+                Image(systemName: "xmark").font(DS.Text.glyph)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("去掉贴纸")
+        }
+    }
+
+    /// 九宫格选位置。
+    private var stickerPositionGrid: some View {
+        let current = model.options.sticker?.anchor
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Text("位置").font(DS.Text.secondary)
+            VStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { row in
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { column in
+                            let anchor = Self.stickerSlots[row * 3 + column]
+                            let selected = current.map {
+                                $0.region == anchor.region && $0.align == anchor.align
+                                    && $0.position == anchor.position
+                            } ?? false
+                            Button {
+                                model.setStickerAnchor(anchor)
+                            } label: {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(selected ? Color.accentColor : DS.Surface.card)
+                                    .frame(width: 26, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .help(Self.stickerSlotTitle(row: row, column: column))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func stickerSlotTitle(row: Int, column: Int) -> String {
+        let vertical = ["上留白", "压在照片上", "下留白"][row]
+        let horizontal = ["靠左", "居中", "靠右"][column]
+        return "\(vertical) · \(horizontal)"
+    }
+
+    /// 贴纸颜色：墨 / 白 / 金 + 自定义。
+    private var stickerTintRow: some View {
+        let current = model.options.sticker?.tint
+        return HStack(spacing: DS.Space.s) {
+            Text("颜色").font(DS.Text.secondary)
+            Spacer(minLength: 0)
+            ForEach(Array(Self.stickerTints.enumerated()), id: \.offset) { _, color in
+                Button {
+                    model.setStickerTint(color)
+                } label: {
+                    RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                        .fill(color.swiftUIColor)
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                                .strokeBorder(
+                                    current == color ? Color.accentColor : DS.Surface.border,
+                                    lineWidth: current == color ? 2 : 0.5))
+                }
+                .buttonStyle(.plain)
+                .help(color.hex)
+            }
+            ColorPicker(
+                "",
+                selection: Binding(
+                    get: { (current ?? .frameInk).swiftUIColor },
+                    set: { model.setStickerTint(LayoutColor($0)) }),
+                supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 34)
+                .help("自定义颜色")
+        }
     }
 
     /// 两列的模板格。

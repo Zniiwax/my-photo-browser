@@ -191,6 +191,15 @@ struct HeaderBar: View {
                 }
             }
             .pickerStyle(.inline)
+
+            Divider()
+
+            Picker("外观", selection: $state.appearance) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(DS.Text.iconLarge)

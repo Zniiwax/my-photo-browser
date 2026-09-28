@@ -49,6 +49,8 @@ public struct FrameComposition: Sendable, Equatable {
     public var photoRect: CGRect
     public var texts: [FrameTextPlacement]
     public var logos: [FrameLogoPlacement]
+    /// 贴进来的外部图片（手写贴纸等）。
+    public var stickers: [FrameStickerPlacement]
     /// 压在照片上的渐隐层（只有「图内叠加」那一族有）。
     public var scrim: FrameScrim?
 
@@ -56,6 +58,7 @@ public struct FrameComposition: Sendable, Equatable {
     public var lineCount: Int { texts.count }
     /// 实际画出来的标志数（品牌匹配不上、或缺少对应形态时为 0）。
     public var logoCount: Int { logos.count }
+    public var stickerCount: Int { stickers.count }
 }
 
 /// 把「模板 + 拍摄信息 + 照片尺寸」算成一份具体几何。
@@ -69,7 +72,8 @@ public enum FrameComposer {
         photoWidth: Int,
         photoHeight: Int,
         marginScale: CGFloat = 1,
-        logos: FrameLogoRegistry = .bundled
+        logos: FrameLogoRegistry = .bundled,
+        sticker: LayoutSticker? = nil
     ) -> FrameComposition {
         let width = max(1, photoWidth)
         let height = max(1, photoHeight)
@@ -114,56 +118,35 @@ public enum FrameComposer {
         var placements: [FrameLogoPlacement] = []
         for (logo, variant) in resolvedLogos {
             let effectiveAnchor = logo.anchor.applying(solo ? logo.soloAnchor : nil)
-            let anchor = resolveAnchor(
-                effectiveAnchor,
+            let placed = placeImage(
+                anchor: effectiveAnchor,
+                height: logo.size * reference * scale * variant.heightFactor,
+                aspect: variant.aspect,
+                rotation: 0,
                 canvas: canvas, pad: pad, reference: reference, scale: scale)
-            let band = bandRect(for: effectiveAnchor.region, canvas: canvas, pad: pad)
-            // 竖条只有画布的十分之一出头宽，横向字标躺着放必然撑破条子 ——
-            // 转 90° 顺着条子读，这才是竖排模板的本意（参考实现也是这么做的）。
-            let rotation: CGFloat = (effectiveAnchor.region == .left || effectiveAnchor.region == .right)
-                && variant.aspect > 1.6 ? 90 : 0
-
-            let height = logo.size * reference * scale * variant.heightFactor
-            let width = height * variant.aspect
-            var footprint = rotation == 0
-                ? CGSize(width: width, height: height)
-                : CGSize(width: height, height: width)
-
-            // 再缩一次，保证转完的外框在带里放得下。
-            let limit = band.insetBy(dx: band.width * 0.06, dy: band.height * 0.06)
-            let shrink = shrinkFactor(
-                width: footprint.width, height: footprint.height, into: limit)
-            let drawnWidth = width * shrink
-            let drawnHeight = height * shrink
-            footprint = rotation == 0
-                ? CGSize(width: drawnWidth, height: drawnHeight)
-                : CGSize(width: drawnHeight, height: drawnWidth)
-
-            // 横向按对齐方式贴着锚点，纵向以锚点为中心 —— 但不许出画布。
-            var center = anchor.point
-            switch anchor.align {
-            case .start: center.x = anchor.point.x + footprint.width / 2
-            case .center: break
-            case .end: center.x = anchor.point.x - footprint.width / 2
-            }
-            let edge = max(2, 0.015 * reference * scale)
-            center.y = clamp(
-                center.y,
-                low: footprint.height / 2 + edge,
-                high: canvas.height - footprint.height / 2 - edge)
-            center.x = clamp(
-                center.x,
-                low: footprint.width / 2,
-                high: canvas.width - footprint.width / 2)
-
             placements.append(FrameLogoPlacement(
                 asset: variant.asset,
-                rect: CGRect(
-                    x: center.x - drawnWidth / 2, y: center.y - drawnHeight / 2,
-                    width: drawnWidth, height: drawnHeight),
+                rect: placed.rect,
                 tint: tint(for: logo, variant: variant),
                 opacity: logo.opacity,
-                rotation: rotation))
+                rotation: placed.rotation))
+        }
+
+        // 贴纸。摆放走的是和标志同一个函数，所以贴纸在横图竖图上的行为是一致的。
+        var stickers: [FrameStickerPlacement] = []
+        if let sticker {
+            let placed = placeImage(
+                anchor: sticker.anchor,
+                height: sticker.size * reference * scale,
+                aspect: sticker.aspect,
+                rotation: sticker.rotation,
+                canvas: canvas, pad: pad, reference: reference, scale: scale)
+            stickers.append(FrameStickerPlacement(
+                id: sticker.id,
+                rect: placed.rect,
+                tint: sticker.tint,
+                opacity: sticker.opacity,
+                rotation: placed.rotation))
         }
 
         var texts: [FrameTextPlacement] = []
@@ -196,6 +179,7 @@ public enum FrameComposer {
             photoRect: photoRect,
             texts: texts,
             logos: placements,
+            stickers: stickers,
             scrim: template.scrim)
     }
 
@@ -297,6 +281,67 @@ public enum FrameComposer {
     static func shrinkFactor(width: CGFloat, height: CGFloat, into limit: CGRect) -> CGFloat {
         guard width > 0, height > 0, limit.width > 0, limit.height > 0 else { return 1 }
         return min(1, limit.width / width, limit.height / height)
+    }
+
+    /// 一张图摆在哪儿。标志和贴纸共用 —— 两边的规则必须一致，不然同一个位置
+    /// 换个元素类型就跳一下。
+    ///
+    /// 规则：横向按对齐方式贴着锚点、纵向以锚点为中心；竖条里的横向长条转 90° 顺着条子读；
+    /// 最后整体收进画布，不许出格。
+    static func placeImage(
+        anchor: FrameAnchor,
+        height: CGFloat,
+        aspect: CGFloat,
+        rotation: CGFloat,
+        canvas: CGSize,
+        pad: FramePadding,
+        reference: CGFloat,
+        scale: CGFloat
+    ) -> (rect: CGRect, rotation: CGFloat) {
+        let resolved = resolveAnchor(
+            anchor, canvas: canvas, pad: pad, reference: reference, scale: scale)
+        let band = bandRect(for: anchor.region, canvas: canvas, pad: pad)
+        // 竖条只有画布的十分之一出头宽，横向字标躺着放必然撑破条子 ——
+        // 转 90° 顺着条子读，这才是竖排模板的本意（参考实现也是这么做的）。
+        let inStrip = anchor.region == .left || anchor.region == .right
+        let rotation = inStrip && aspect > 1.6 && rotation == 0 ? 90 : rotation
+
+        let width = height * aspect
+        var footprint = rotation == 0
+            ? CGSize(width: width, height: height)
+            : CGSize(width: height, height: width)
+
+        // 缩到带里放得下（还要顾上转完之后的朝向）。
+        let limit = band.insetBy(dx: band.width * 0.06, dy: band.height * 0.06)
+        let shrink = shrinkFactor(
+            width: footprint.width, height: footprint.height, into: limit)
+        let drawnWidth = width * shrink
+        let drawnHeight = height * shrink
+        footprint = rotation == 0
+            ? CGSize(width: drawnWidth, height: drawnHeight)
+            : CGSize(width: drawnHeight, height: drawnWidth)
+
+        var center = resolved.point
+        switch resolved.align {
+        case .start: center.x = resolved.point.x + footprint.width / 2
+        case .center: break
+        case .end: center.x = resolved.point.x - footprint.width / 2
+        }
+        let edge = max(2, 0.015 * reference * scale)
+        center.y = clamp(
+            center.y,
+            low: footprint.height / 2 + edge,
+            high: canvas.height - footprint.height / 2 - edge)
+        center.x = clamp(
+            center.x,
+            low: footprint.width / 2,
+            high: canvas.width - footprint.width / 2)
+
+        return (
+            CGRect(
+                x: center.x - drawnWidth / 2, y: center.y - drawnHeight / 2,
+                width: drawnWidth, height: drawnHeight),
+            rotation)
     }
 
     private static func clamp(_ value: CGFloat, low: CGFloat, high: CGFloat) -> CGFloat {

@@ -26,6 +26,12 @@ struct WindowConfigurator: NSViewRepresentable {
         guard let window else { return }
         // 排版面板要按主窗口的大小定 sheet 尺寸 —— 在那儿拿 NSApp.keyWindow 常常是 nil。
         MainWindowSize.current = window.frame.size
+        // 全局外观：除了 `NSApp.appearance`，窗口自己也设一遍。
+        // 只设 NSApp 的话，SwiftUI 已经建好的那个窗口不一定跟着变（启动时尤其如此）。
+        let mode = AppState.shared.appearance
+        if window.appearance?.name != mode.appearance?.name {
+            window.appearance = mode.appearance
+        }
         if window.title != "Photo Browser" {
             window.title = "Photo Browser"
         }

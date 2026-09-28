@@ -317,7 +317,8 @@ public enum LayoutPlanner {
             info: options.frameInfo ?? FrameInfo(),
             photoWidth: photo.width,
             photoHeight: photo.height,
-            marginScale: options.frameMarginScale)
+            marginScale: options.frameMarginScale,
+            sticker: options.sticker)
 
         let layers: [LayoutLayer] = [
             .solid(
@@ -340,6 +341,7 @@ public enum LayoutPlanner {
             sourceIndices: [0],
             frameTexts: composition.texts,
             frameLogos: composition.logos,
+            frameStickers: composition.stickers,
             frameScrim: composition.scrim,
             notes: notes)
     }

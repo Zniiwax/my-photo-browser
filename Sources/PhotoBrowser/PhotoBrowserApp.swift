@@ -27,6 +27,17 @@ struct PhotoBrowserApp: App {
             let next = CommandLine.arguments.count > index + 1 ? CommandLine.arguments[index + 1] : nil
             FrameSelfTest.run(folderPath: next?.hasPrefix("-") == true ? nil : next)
         }
+        // 手写贴纸自检：PhotoBrowser --selftest-sticker <手写图> [照片文件夹]
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-sticker") {
+            let sticker = CommandLine.arguments.count > index + 1 ? CommandLine.arguments[index + 1] : nil
+            guard let sticker, !sticker.hasPrefix("-") else {
+                print("用法：PhotoBrowser --selftest-sticker <白底黑字的手写图> [照片文件夹]")
+                exit(64)
+            }
+            let folder = CommandLine.arguments.count > index + 2 ? CommandLine.arguments[index + 2] : nil
+            StickerSelfTest.run(
+                stickerPath: sticker, folderPath: folder?.hasPrefix("-") == true ? nil : folder)
+        }
     }
 
     var body: some Scene {
@@ -59,6 +70,16 @@ struct AppCommands: Commands {
                 .disabled(state.folderURL == nil)
         }
         CommandGroup(after: .toolbar) {
+            Picker("外观", selection: Binding(
+                get: { state.appearance },
+                set: { state.appearance = $0 })) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            }
+
+            Divider()
+
             Toggle("显示视频", isOn: Binding(
                 get: { state.showVideos },
                 set: { state.showVideos = $0 }))
@@ -126,6 +147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        // 启动时把上次选的外观应用上（AppState 初始化时 NSApp 可能还没准备好）。
+        AppState.shared.appearance.apply()
         // 命令行传入文件夹时立即打开，不依赖 SwiftUI 的 onAppear 时机。
         AppState.shared.openInitialFolderFromCommandLine()
     }

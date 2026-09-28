@@ -6,6 +6,7 @@ import PhotoBrowserCore
 struct ViewerInfoPanel: View {
     let item: MediaItem
     let details: MediaDetails?
+    @Environment(\.viewerTheme) private var theme
 
     static let width: CGFloat = 296
 
@@ -15,7 +16,7 @@ struct ViewerInfoPanel: View {
                 if let summary = details?.summaryText {
                     Text(summary)
                         .font(DS.Text.primaryEmphasis)
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(theme.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 2)
                 }
@@ -24,7 +25,7 @@ struct ViewerInfoPanel: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(section.title)
                             .font(DS.Text.captionEmphasis)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(theme.secondary)
                             .textCase(.uppercase)
                             .tracking(0.6)
                         ForEach(section.rows) { row in
@@ -38,13 +39,13 @@ struct ViewerInfoPanel: View {
                         ProgressView().controlSize(.small).scaleEffect(0.7)
                         Text("正在读取元数据…")
                             .font(DS.Text.secondary)
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(theme.faint)
                     }
                     .padding(.top, 2)
                 } else if sections.isEmpty {
                     Text("这张文件没有可用的元数据")
                         .font(DS.Text.secondary)
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(theme.faint)
                 }
             }
             .padding(.horizontal, 14)
@@ -52,7 +53,7 @@ struct ViewerInfoPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: Self.width)
-        .background(Color.black.opacity(0.28))
+        .background(theme.panel)
     }
 
     // MARK: - 行内容
@@ -205,16 +206,17 @@ struct ViewerInfoPanel: View {
 private struct InfoRow: View {
     let label: String
     let value: String
+    @Environment(\.viewerTheme) private var theme
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
                 .font(DS.Text.secondary)
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(theme.faint)
                 .frame(width: 62, alignment: .leading)
             Text(value)
                 .font(DS.Text.secondary)
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(theme.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

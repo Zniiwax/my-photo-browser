@@ -67,6 +67,15 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 全局外观。改完立刻作用到 `NSApp.appearance`，所有窗口一起变。
+    @Published var appearance: AppearanceMode {
+        didSet {
+            guard appearance != oldValue else { return }
+            persistence.appearanceMode = appearance.rawValue
+            appearance.apply()
+        }
+    }
+
     @Published var sortMode: SortMode {
         didSet {
             guard sortMode != oldValue else { return }
@@ -134,6 +143,7 @@ final class AppState: ObservableObject {
         self.sortOrder = MediaSortOrder(rawValue: persistence.sortOrder) ?? .ascending
         self.density = MasonryDensity(rawValue: persistence.galleryDensity) ?? .standard
         self.deletePairedRawJPEG = persistence.deletePairedRawJPEG
+        self.appearance = AppearanceMode(rawValue: persistence.appearanceMode) ?? .system
         self.recentFolderName = persistence.recentFolderName
         self.recentFolderAvailable = persistence.resolvedRecentFolder() != nil
     }

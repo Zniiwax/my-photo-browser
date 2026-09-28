@@ -75,6 +75,8 @@ public struct LayoutOptions: Sendable, Equatable {
     public var frameInfo: FrameInfo?
     /// 留白的缩放倍数（界面上那个「留白」滑杆）。
     public var frameMarginScale: CGFloat = 1
+    /// 贴进相框的图片（手写贴纸、签名……）。nil = 不贴。
+    public var sticker: LayoutSticker?
 
     // MARK: 01 色块 + 单图
 

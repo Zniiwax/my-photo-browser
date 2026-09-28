@@ -22,6 +22,7 @@ public final class AppPersistence {
         static let showViewerInfo = "showViewerInfo"
         static let galleryDensity = "galleryDensity"
         static let deletePairedRawJPEG = "deletePairedRawJPEG"
+        static let appearance = "appearance"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -187,5 +188,11 @@ public final class AppPersistence {
             return defaults.bool(forKey: Key.deletePairedRawJPEG)
         }
         set { defaults.set(newValue, forKey: Key.deletePairedRawJPEG) }
+    }
+
+    /// 全局外观（`system` / `light` / `dark`）。默认跟随系统。
+    public var appearanceMode: String {
+        get { defaults.string(forKey: Key.appearance) ?? "system" }
+        set { defaults.set(newValue, forKey: Key.appearance) }
     }
 }

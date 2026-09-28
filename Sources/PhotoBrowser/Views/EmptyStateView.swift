@@ -45,11 +45,43 @@ struct EmptyStateView: View {
 
             Spacer()
 
-            Text("⌘O 选择文件夹 · 扫描过程不会阻塞浏览")
-                .font(DS.Text.secondary)
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 26)
+            VStack(spacing: 10) {
+                // 外观得在这里也能设：顶栏那个 ••• 菜单是「有文件夹」才出现的，
+                // 空状态下总不能逼用户先随便开个文件夹再回来调。
+                AppearancePicker(state: state)
+
+                Text("⌘O 选择文件夹 · 扫描过程不会阻塞浏览")
+                    .font(DS.Text.secondary)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.bottom, 26)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+}
+
+/// 全局外观的小开关。空状态、空文件夹、读取失败这几个「没有顶栏 ••• 菜单」的界面都要有它 ——
+/// 不然还没打开文件夹的时候，外观根本没地方设。
+struct AppearancePicker: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            Text("外观")
+                .font(DS.Text.secondary)
+                .foregroundStyle(.tertiary)
+
+            Picker("外观", selection: $state.appearance) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Image(systemName: mode.symbol)
+                        .help(mode.title)
+                        .tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 132)
+        }
     }
 }

@@ -7,6 +7,7 @@ struct ViewerThumbnailStrip: View {
     let items: [MediaItem]
     let currentID: String?
     let onSelect: (String) -> Void
+    @Environment(\.viewerTheme) private var theme
 
     static let width: CGFloat = 152
     private static let rowHeight: CGFloat = 88
@@ -38,7 +39,7 @@ struct ViewerThumbnailStrip: View {
             }
         }
         .frame(width: Self.width)
-        .background(Color.black.opacity(0.18))
+        .background(theme.strip)
     }
 }
 
@@ -49,10 +50,11 @@ private struct ViewerThumbnailRow: View {
 
     @State private var image: CGImage?
     @State private var hovering = false
+    @Environment(\.viewerTheme) private var theme
 
     var body: some View {
         ZStack {
-            Rectangle().fill(DS.OnDark.circle)
+            Rectangle().fill(theme.circle)
 
             if let image {
                 Image(decorative: image, scale: 1)
@@ -61,7 +63,7 @@ private struct ViewerThumbnailRow: View {
             } else {
                 Image(systemName: item.kind.isVideo ? "video" : "photo")
                     .font(DS.Text.icon)
-                    .foregroundStyle(.white.opacity(0.25))
+                    .foregroundStyle(theme.faint)
             }
 
             if item.kind.isVideo {
@@ -80,7 +82,7 @@ private struct ViewerThumbnailRow: View {
         .overlay(
             RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                 .strokeBorder(
-                    isCurrent ? Color.accentColor : Color.white.opacity(hovering ? 0.22 : 0.08),
+                    isCurrent ? Color.accentColor : (hovering ? theme.circleActive : theme.circle),
                     lineWidth: isCurrent ? 2 : 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

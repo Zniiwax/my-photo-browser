@@ -59,6 +59,7 @@ struct RootView: View {
             }
         case .emptyFolder:
             MessageStateView(
+                state: state,
                 symbol: "photo.on.rectangle",
                 title: "没有找到支持的照片或视频",
                 message: "可以尝试选择包含 JPG、HEIC、RAW 或视频的文件夹。",
@@ -66,6 +67,7 @@ struct RootView: View {
                 primaryAction: { state.chooseFolder() })
         case .failed(let message):
             MessageStateView(
+                state: state,
                 symbol: "exclamationmark.triangle",
                 title: "无法读取这个文件夹",
                 message: message,
@@ -162,6 +164,7 @@ struct ScanningPlaceholderView: View {
 
 /// 空文件夹 / 无权限等通用信息页。
 struct MessageStateView: View {
+    @ObservedObject var state: AppState
     let symbol: String
     let title: String
     let message: String
@@ -188,6 +191,9 @@ struct MessageStateView: View {
                     .padding(.top, 4)
             }
             Spacer()
+
+            AppearancePicker(state: state)
+                .padding(.bottom, 26)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

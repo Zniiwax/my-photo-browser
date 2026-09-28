@@ -34,7 +34,13 @@ public enum LayoutImageLoader {
 /// 把绘制计划画成一张图。
 public enum LayoutRenderer {
 
-    public static func render(plan: LayoutPlan, sources: [CGImage]) -> CGImage? {
+    /// - Parameter stickers: 贴纸素材表（plan 里的 `frameStickers` 按 id 在这里取图）。
+    ///   和照片一样，plan 只带位置，像素由调用方递进来 —— 所以规划层依旧可以纯几何单测。
+    public static func render(
+        plan: LayoutPlan,
+        sources: [CGImage],
+        stickers: [String: CGImage] = [:]
+    ) -> CGImage? {
         let width = plan.width
         let height = plan.height
         guard width > 0, height > 0,
@@ -84,6 +90,13 @@ public enum LayoutRenderer {
         }
         for logo in plan.frameLogos {
             drawFrameLogo(logo, context: context, shadow: plan.frameScrim != nil)
+        }
+        for sticker in plan.frameStickers {
+            guard let image = stickers[sticker.id] else { continue }
+            drawImage(
+                image, rect: sticker.rect, tint: sticker.tint,
+                opacity: sticker.opacity, rotation: sticker.rotation,
+                shadow: plan.frameScrim != nil, context: context)
         }
         for text in plan.frameTexts {
             let (placed, shadow) = overlayAdjusted(text, plan: plan, context: context)
@@ -277,29 +290,46 @@ public enum LayoutRenderer {
     ) {
         guard let image = logoImage(asset: logo.asset),
               logo.rect.width >= 1, logo.rect.height >= 1 else { return }
+        drawImage(
+            image, rect: logo.rect, tint: logo.tint,
+            opacity: logo.opacity, rotation: logo.rotation,
+            shadow: shadow, context: context)
+    }
 
+    /// 画一张图：绕框心旋转、按 alpha 染色、带柔影。标志和贴纸共用这一条路径 ——
+    /// 两边的观感必须一致，不然换个素材类型就得重新调一遍参数。
+    static func drawImage(
+        _ image: CGImage,
+        rect: CGRect,
+        tint: LayoutColor?,
+        opacity: CGFloat,
+        rotation: CGFloat,
+        shadow: Bool,
+        context: CGContext
+    ) {
+        guard rect.width >= 1, rect.height >= 1 else { return }
         context.saveGState()
         // 绕框心旋转：竖条里的字标要顺着条子立起来。
-        if logo.rotation != 0 {
-            context.translateBy(x: logo.rect.midX, y: logo.rect.midY)
-            context.rotate(by: logo.rotation * .pi / 180)
-            context.translateBy(x: -logo.rect.midX, y: -logo.rect.midY)
+        if rotation != 0 {
+            context.translateBy(x: rect.midX, y: rect.midY)
+            context.rotate(by: rotation * .pi / 180)
+            context.translateBy(x: -rect.midX, y: -rect.midY)
         }
-        if logo.opacity < 1 { context.setAlpha(min(max(logo.opacity, 0), 1)) }
+        if opacity < 1 { context.setAlpha(min(max(opacity, 0), 1)) }
         if shadow {
             context.setShadow(
                 offset: .zero, blur: 10,
                 color: LayoutColor.black.cgColor(alpha: 0.45))
         }
-        if let tint = logo.tint {
+        if let tint {
             context.beginTransparencyLayer(auxiliaryInfo: nil)
-            BlockColorSampler.drawUpright(image, in: logo.rect, context: context)
+            BlockColorSampler.drawUpright(image, in: rect, context: context)
             context.setBlendMode(.sourceIn)
             context.setFillColor(tint.cgColor)
-            context.fill(logo.rect)
+            context.fill(rect)
             context.endTransparencyLayer()
         } else {
-            BlockColorSampler.drawUpright(image, in: logo.rect, context: context)
+            BlockColorSampler.drawUpright(image, in: rect, context: context)
         }
         context.restoreGState()
     }

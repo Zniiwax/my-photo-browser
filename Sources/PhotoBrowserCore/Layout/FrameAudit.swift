@@ -15,6 +15,8 @@ public enum FrameAudit {
             case outOfCanvas
             /// 两条文字压在一起了。
             case overlappingText
+            /// 贴纸压在文字或标志上了。
+            case overlappingSticker
             /// 模板点名要标志，但这个品牌的 EXIF 匹配不上。
             case missingLogo
             /// 模板要标志，品牌也匹配上了，却一个都没画出来。
@@ -68,6 +70,15 @@ public enum FrameAudit {
             }
         }
 
+        for sticker in composition.stickers {
+            let box = sticker.visualRect
+            if !fits(box, in: canvas) {
+                issues.append(Issue(
+                    kind: .outOfCanvas,
+                    detail: "贴纸 \(sticker.id) \(describe(box)) 出格"))
+            }
+        }
+
         var boxes: [(String, CGRect)] = []
         for text in composition.texts {
             guard let rect = inkBounds(text) else { continue }
@@ -93,7 +104,39 @@ public enum FrameAudit {
             }
         }
 
+        // 手写贴纸压在别的东西上是很难看出来的 —— 贴在照片上时它本来就是「压上去」的，
+        // 但压住机型那行、或者和品牌标志叠在一起，就是摆错了。
+        let obstacles = boxes.map(\.1) + composition.logos.map(\.visualRect)
+        for sticker in composition.stickers {
+            let box = sticker.visualRect
+            for obstacle in obstacles {
+                let overlap = box.intersection(obstacle)
+                guard !overlap.isNull, overlap.width * overlap.height > 4 else { continue }
+                issues.append(Issue(
+                    kind: .overlappingSticker,
+                    detail: "贴纸 \(sticker.id) 压在别的东西上 \(describe(overlap))"))
+            }
+        }
+
         return issues
+    }
+
+    /// 直接从计划体检。计划里已经有全部摆放结果，调用方不必自己攒一份 composition。
+    public static func issues(template: FrameTemplate, plan: LayoutPlan) -> [Issue] {
+        let photoRect = plan.layers.compactMap { layer -> CGRect? in
+            if case let .photo(_, rect, _) = layer { return rect }
+            return nil
+        }.first ?? CGRect(origin: .zero, size: plan.canvasSize)
+        return issues(
+            template: template,
+            composition: FrameComposition(
+                canvasSize: plan.canvasSize,
+                background: plan.colors["bg_color"] ?? .white,
+                photoRect: photoRect,
+                texts: plan.frameTexts,
+                logos: plan.frameLogos,
+                stickers: plan.frameStickers,
+                scrim: plan.frameScrim))
     }
 
     /// 一行文字的墨迹范围（画布像素，含旋转）。

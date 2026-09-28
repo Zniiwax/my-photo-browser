@@ -12,6 +12,11 @@ private struct TemplateThumbnailBatch: @unchecked Sendable {
     let images: [String: CGImage]
 }
 
+/// 同上：贴纸素材跨线程传递（抠好的图）。
+private struct StickerBatch: @unchecked Sendable {
+    let images: [String: CGImage]
+}
+
 /// 排版面板的状态：素材、参数、渲染与导出。
 @MainActor
 final class LayoutStudioModel: ObservableObject {
@@ -22,6 +27,9 @@ final class LayoutStudioModel: ObservableObject {
     @Published var options: LayoutOptions
 
     @Published private(set) var outputs: [CGImage] = []
+    /// 当前这一张的预览图。拖滑杆时用它 —— 只出这一张、源图也小一号，
+    /// 所以能跟着手走；停下来之后 `render()` 会把它换成全分辨率的。
+    @Published private(set) var previewImage: CGImage?
     @Published private(set) var plans: [LayoutPlan] = []
     @Published private(set) var previewIndex = 0
     @Published private(set) var isRendering = false
@@ -37,15 +45,30 @@ final class LayoutStudioModel: ObservableObject {
     @Published private(set) var batchLimitNotice: String?
     /// 相框模板选择用的小样，键是模板 id。
     @Published private(set) var templateThumbnails: [String: CGImage] = [:]
+    /// 手写贴纸：抠好之后的图（黑色预乘 + alpha）。
+    @Published private(set) var stickerImage: CGImage?
+    /// 贴纸素材的文件名，只在界面上显示。
+    @Published private(set) var stickerName: String?
+    /// 选素材 / 抠图过程中的提示。
+    @Published private(set) var stickerStatus: String?
+    /// 贴纸压住了机型那行或者品牌标志 —— 界面上给一句提示。
+    @Published private(set) var stickerWarning: String?
 
     private var sourceCache: [String: CGImage] = [:]
     /// 源图尺寸。比图本身小得多，1:1 批量渲染时把源图放掉也留着它 ——
     /// 「在预览上点一下取色」要靠它把点击位置换算回源图坐标。
     private var sourceSizeCache: [String: CGSize] = [:]
+    /// 预览专用的小图缓存（长边 1920）。和批量渲染那份分开，免得把批量那笔内存账搞乱。
+    private var previewSourceCache: [String: CGImage] = [:]
+    /// 逐张的拍摄信息缓存。相框每次重渲染都要用它，不能每次都去读文件头。
+    private var frameInfoCache: [String: FrameInfo] = [:]
     /// 最近一次真正出图的素材（1:1 排版里可能有几张因为读不出来被跳过）。
     private var renderedMaterials: [MediaItem] = []
     private var renderTask: Task<Void, Never>?
+    private var previewTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
+    /// 参数改完正在等防抖出成品。导出要等它，不然会导到上一版。
+    private var isDebouncing = false
     private var generation = 0
     /// 当前小样是按哪张素材、哪个留白倍数出的 —— 一样就不用重出。
     private var templateThumbnailKey: String?
@@ -79,7 +102,7 @@ final class LayoutStudioModel: ObservableObject {
     }
 
     var preview: CGImage? {
-        outputs.indices.contains(previewIndex) ? outputs[previewIndex] : nil
+        previewImage
     }
 
     var notes: [LayoutNoteKind] { currentPlan?.notes ?? [] }
@@ -115,6 +138,8 @@ final class LayoutStudioModel: ObservableObject {
         // 否则「刚调好的色怎么没了」。
         let carriedColor = options.fixedColor
         let carriedRegion = options.sampleRegion
+        // 贴纸只有相框用得上；换来换去时也得留着，不然切一下排版就白贴了。
+        let carriedSticker = options.sticker
 
         self.kind = kind
         self.options = LayoutOptions.defaults(for: kind)
@@ -122,9 +147,79 @@ final class LayoutStudioModel: ObservableObject {
             self.options.fixedColor = carriedColor
             self.options.sampleRegion = carriedRegion
         }
+        self.options.sticker = carriedSticker
         isPickingColor = false
         previewIndex = 0
         render()
+    }
+
+    // MARK: - 手写贴纸
+
+    /// 选一张「白底黑字」的手写图：读进来 → 本地抠图 → 摆进相框。
+    ///
+    /// 全程本地，不联网。抠图那一步在后台线程，一张 1500×500 的图大约三四百毫秒。
+    func chooseSticker(url: URL) {
+        stickerStatus = "正在抠图…"
+        Task {
+            let matted: CGImage? = await Task.detached(priority: .userInitiated) {
+                guard let image = LayoutImageLoader.load(url: url, maxPixelSize: 4096) else { return nil }
+                return HandwritingMatte.matte(image)
+            }.value
+            guard let matted else {
+                stickerStatus = "这张图里没找到墨迹 —— 需要白底黑字的手写图。"
+                return
+            }
+            let aspect = HandwritingMatte.aspect(of: matted)
+            stickerImage = matted
+            stickerName = url.lastPathComponent
+            stickerStatus = nil
+            var sticker = options.sticker ?? LayoutSticker(
+                id: url.path, aspect: aspect,
+                anchor: .bottom(.end, .center, inset: 0.055),
+                size: 0.055, tint: .frameInk)
+            sticker.id = url.path
+            sticker.aspect = aspect
+            options.sticker = sticker
+        }
+    }
+
+    func removeSticker() {
+        stickerImage = nil
+        stickerName = nil
+        stickerStatus = nil
+        options.sticker = nil
+    }
+
+    func setStickerAnchor(_ anchor: FrameAnchor) {
+        guard options.sticker != nil else { return }
+        options.sticker?.anchor = anchor
+    }
+
+    func setStickerSize(_ size: CGFloat) {
+        guard options.sticker != nil else { return }
+        options.sticker?.size = size
+    }
+
+    func setStickerTint(_ color: LayoutColor) {
+        guard options.sticker != nil else { return }
+        options.sticker?.tint = color
+    }
+
+    func setStickerOpacity(_ opacity: CGFloat) {
+        guard options.sticker != nil else { return }
+        options.sticker?.opacity = opacity
+    }
+
+    /// 选素材用的文件面板。只要图片。
+    func chooseStickerFile() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "选择"
+        panel.message = "选一张白底黑字的手写图（照片、扫描、截图都行）"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        chooseSticker(url: url)
     }
 
     func setRatio(_ ratio: LayoutOptions.Ratio) {
@@ -199,6 +294,7 @@ final class LayoutStudioModel: ObservableObject {
     func selectPreview(_ index: Int) {
         guard outputs.indices.contains(index) else { return }
         previewIndex = index
+        previewImage = outputs[index]
     }
 
     // MARK: - 渲染
@@ -293,14 +389,108 @@ final class LayoutStudioModel: ObservableObject {
 
     // MARK: 渲染
 
-    /// 拖滑块时用：等手停下来再算，避免每一帧都重渲染。
-    func scheduleRender(delay: Duration = .milliseconds(120)) {
+    /// 参数变了：**先立刻出一张便宜的预览**，再等手停下来出全分辨率的成品。
+    ///
+    /// 之前只做防抖，等于「拖的时候什么都不动，松手后才变」—— 看着就是卡。
+    /// 而每次参数改动都出全分辨率也不现实：相框的画布是「照片 + 留白」，
+    /// 一张 24MP 的照片就是 6500×4400 的画布（114MB 位图），一次要几百毫秒。
+    func scheduleRender(delay: Duration = .milliseconds(220)) {
+        renderPreviewNow()
         debounceTask?.cancel()
+        isDebouncing = true
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
+            self?.isDebouncing = false
             self?.render()
         }
+    }
+
+    /// 即时预览：只出当前这一张，源图压到长边 1920。
+    ///
+    /// 所有排版的几何都是相对值（相框按「照片短边 × 1.5」算），所以小画布的构图和大画布
+    /// **完全一致**，只是分辨率低。这样一次预览只要几十毫秒，能跟着滑杆走。
+    private func renderPreviewNow() {
+        previewTask?.cancel()
+        guard canRender else { return }
+
+        let kind = self.kind
+        let options = self.options
+        let index = previewIndex
+        let perInput = kind.inputRule.perInput
+        let items = perInput
+            ? (materials.indices.contains(index) ? [materials[index]] : [])
+            : Array(materials.prefix(kind.inputRule.maximum ?? materials.count))
+        guard !items.isEmpty else { return }
+
+        previewTask = Task { [weak self] in
+            guard let self else { return }
+            let loaded = await self.loadPreviewSources(for: items)
+            guard !Task.isCancelled, !loaded.isEmpty else { return }
+            let infos = await self.frameInfos(for: loaded.map(\.item))
+            guard !Task.isCancelled else { return }
+
+            let stickerBatch: StickerBatch = {
+                guard let choice = options.sticker, let image = self.stickerImage else {
+                    return StickerBatch(images: [:])
+                }
+                return StickerBatch(images: [choice.id: image])
+            }()
+            let images = loaded.map(\.image)
+            let started = Date()
+            let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                let plans = Self.makePlans(kind: kind, options: options, sources: images, frameInfos: infos)
+                guard let plan = plans.first else { return nil }
+                return LayoutRenderer.render(plan: plan, sources: images, stickers: stickerBatch.images)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.previewImage = image
+            DebugLog.log("即时预览：\(image.map { "\($0.width)×\($0.height)" } ?? "失败")"
+                + " 用时 \(Int(Date().timeIntervalSince(started) * 1000))ms")
+        }
+    }
+
+    /// 预览用的素材：小一号解码，并且单独缓存 —— 不动批量渲染那份内存账。
+    private func loadPreviewSources(
+        for items: [MediaItem]
+    ) async -> [(item: MediaItem, image: CGImage)] {
+        var loaded: [(item: MediaItem, image: CGImage)] = []
+        for item in items {
+            if let cached = previewSourceCache[item.id] {
+                loaded.append((item, cached))
+                continue
+            }
+            // 在 actor 内先取值，别让 detached 闭包去碰主 actor 隔离的静态属性。
+            let maxPixelSize = Self.previewSourceMaxPixelSize
+            let image = await Task.detached(priority: .userInitiated) {
+                LayoutImageLoader.load(url: item.url, maxPixelSize: maxPixelSize)
+            }.value
+            guard let image else { continue }
+            previewSourceCache[item.id] = image
+            if previewSourceCache.count > 8 {
+                previewSourceCache.removeValue(forKey: previewSourceCache.keys.first!)
+            }
+            loaded.append((item, image))
+        }
+        return loaded
+    }
+
+    /// 这一张的拍摄信息（相框要用）。按 id 缓存，拖滑杆时不重复读 EXIF。
+    private func frameInfos(for items: [MediaItem]) async -> [FrameInfo?] {
+        var result: [FrameInfo?] = []
+        for item in items {
+            if let cached = frameInfoCache[item.id] {
+                result.append(cached)
+                continue
+            }
+            let details = await MediaMetadataReader.loadDetails(
+                url: item.url, kind: item.kind,
+                fileSize: item.fileSize, fileDate: item.fileDate)
+            let info = FrameInfo(details)
+            frameInfoCache[item.id] = info
+            result.append(info)
+        }
+        return result
     }
 
     func render() {
@@ -351,6 +541,14 @@ final class LayoutStudioModel: ObservableObject {
 
             let wantsColor = kind.usesSampledColor
             let maxPixelSize = Self.sourceMaxPixelSize(kind: kind, options: options)
+            let renderStarted = Date()
+            // 贴纸素材跟着每一块一起传给渲染层：plan 里只有位置，像素由调用方递进去。
+            let stickerBatch: StickerBatch = {
+                guard let choice = options.sticker, let image = self.stickerImage else {
+                    return StickerBatch(images: [:])
+                }
+                return StickerBatch(images: [choice.id: image])
+            }()
             // 1:1 排版逐块走：读一块 → 规划 → 渲染 → 放掉源图。
             // 全读进来再渲染的话，几百张 4096px 的源图就是几个 G。
             let chunkSize = kind.inputRule.perInput ? Self.perInputChunkSize : needed.count
@@ -394,7 +592,8 @@ final class LayoutStudioModel: ObservableObject {
                         kind: kind, options: options, sources: batch.images, frameInfos: frameInfos)
                     var images: [CGImage] = []
                     for plan in chunkPlans {
-                        if let image = LayoutRenderer.render(plan: plan, sources: batch.images) {
+                        if let image = LayoutRenderer.render(
+                            plan: plan, sources: batch.images, stickers: stickerBatch.images) {
                             images.append(image)
                         }
                     }
@@ -425,6 +624,9 @@ final class LayoutStudioModel: ObservableObject {
 
             self.isRendering = false
             self.isPreparing = false
+            DebugLog.log("全分辨率成品：\(outputs.count) 张，"
+                + "头一张 \(outputs.first.map { "\($0.width)×\($0.height)" } ?? "—")，"
+                + "用时 \(Int(Date().timeIntervalSince(renderStarted) * 1000))ms")
             self.renderedMaterials = renderedItems
             self.outputs = outputs
             self.plans = plans
@@ -436,6 +638,24 @@ final class LayoutStudioModel: ObservableObject {
                 self.status = notice
             }
             if self.previewIndex >= self.outputs.count { self.previewIndex = 0 }
+            // 成品出来了，预览换成全分辨率的那一张。
+            self.previewImage = self.outputs.indices.contains(self.previewIndex)
+                ? self.outputs[self.previewIndex]
+                : nil
+
+            // 贴纸压在别的东西上，靠眼睛看容易漏（尤其是压在照片上那种）。
+            // 体检本来就有这条，这里把它接到界面上。
+            self.stickerWarning = nil
+            if kind == .frame, options.sticker != nil, let plan = self.plans.first,
+               let template = FrameTemplate.template(
+                   id: options.frameTemplateID ?? FrameTemplate.builtIn[0].id) {
+                let overlap = FrameAudit
+                    .issues(template: template, plan: plan)
+                    .first { $0.kind == .overlappingSticker }
+                if overlap != nil {
+                    self.stickerWarning = "贴纸压住了机型文字或品牌标志 —— 换个位置，或者把它缩小一点。"
+                }
+            }
 
             // 相框的模板选择器要 22 张实拍小样 —— 光看模板名选不出东西。
             if kind == .frame { await self.refreshTemplateThumbnails() }
@@ -451,7 +671,7 @@ final class LayoutStudioModel: ObservableObject {
             templateThumbnails = [:]
             return
         }
-        let key = "\(item.id)-\(options.frameMarginScale)"
+        let key = "\(item.id)-\(options.frameMarginScale)-\(options.sticker?.id ?? "-")"
         guard key != templateThumbnailKey else { return }
 
         let base = options
@@ -466,6 +686,12 @@ final class LayoutStudioModel: ObservableObject {
         let info = FrameInfo(details)
         guard !Task.isCancelled else { return }
 
+        let stickerBatch: StickerBatch = {
+            guard let choice = base.sticker, let image = stickerImage else {
+                return StickerBatch(images: [:])
+            }
+            return StickerBatch(images: [choice.id: image])
+        }()
         let batch = TemplateThumbnailBatch(images: await Task.detached(priority: .utility) {
             var out: [String: CGImage] = [:]
             for template in FrameTemplate.builtIn {
@@ -474,7 +700,8 @@ final class LayoutStudioModel: ObservableObject {
                 perTemplate.frameInfo = info
                 guard let plan = LayoutPlanner.plan(
                         kind: .frame, options: perTemplate, sources: [source]),
-                      let image = LayoutRenderer.render(plan: plan, sources: [source])
+                      let image = LayoutRenderer.render(
+                        plan: plan, sources: [source], stickers: stickerBatch.images)
                 else { continue }
                 out[template.id] = image
             }
@@ -537,6 +764,10 @@ final class LayoutStudioModel: ObservableObject {
     /// 1:1 逐块处理，一块几张。小一点峰值低，大一点少几次来回。
     static let perInputChunkSize = 4
 
+    /// 即时预览的源图长边上限。够屏幕上那块预览区用（约 1000pt 宽），
+    /// 又比全分辨率的 4096 便宜一个数量级。
+    static let previewSourceMaxPixelSize = 1920
+
     /// 源图解码的长边上限。
     ///
     /// 相框的成品就是原图尺寸，源图得按原分辨率解；别的排版的画布最大 1920（2× 时 3840），
@@ -590,6 +821,11 @@ final class LayoutStudioModel: ObservableObject {
     func export() {
         guard !outputs.isEmpty else {
             status = "还没有可以导出的成品。"
+            return
+        }
+        // 刚拖完滑杆、全分辨率的成品还在路上：这时候导会导到上一版。
+        guard !isRendering, !isDebouncing else {
+            status = "正在出全分辨率的成品，稍等一下再导出。"
             return
         }
         do {

@@ -14,6 +14,7 @@ struct ViewerView: View {
     @State private var windowWidth: CGFloat = 0
     @State private var pointerState = ViewerPointerState()
     @State private var isLayoutPickerPresented = false
+    @Environment(\.viewerTheme) private var theme
 
     init(state: AppState, item: MediaItem) {
         self.state = state
@@ -26,7 +27,7 @@ struct ViewerView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 topBar
-                Divider().overlay(DS.OnDark.hairline)
+                Divider().overlay(theme.hairline)
 
                 HStack(spacing: 0) {
                     if showThumbnailStrip {
@@ -36,7 +37,7 @@ struct ViewerView: View {
                                 state.openViewer(itemID: id)
                             }
                             .onHover { pointerState.isOverPanel = $0 }
-                        Divider().overlay(DS.OnDark.hairline)
+                        Divider().overlay(theme.hairline)
                     }
 
                     // 大图 + 悬浮控制条（控制条跟着图片区域居中）
@@ -58,7 +59,7 @@ struct ViewerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if showInfoPanel {
-                        Divider().overlay(DS.OnDark.hairline)
+                        Divider().overlay(theme.hairline)
                         ViewerInfoPanel(item: item, details: model.details)
                             .onHover { pointerState.isOverPanel = $0 }
                     }
@@ -68,7 +69,7 @@ struct ViewerView: View {
             .onChange(of: geometry.size.width) { _, newValue in windowWidth = newValue }
         }
         .background(
-            DS.OnDark.background
+            theme.canvas
                 .ignoresSafeArea()
         )
         .onContinuousHover { phase in
@@ -131,12 +132,12 @@ struct ViewerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.fileName)
                     .font(DS.Text.primaryEmphasis)
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(theme.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(subtitle)
                     .font(DS.Text.secondary)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(theme.inactive)
             }
 
             Spacer(minLength: 8)
@@ -169,9 +170,9 @@ struct ViewerView: View {
                     // 这一排里 PanelToggleButton 的 0.5 是「开关关掉」的颜色；
                     // 排版是动作按钮（和删除同类），要用 0.85 那一档，
                     // 否则会比邻居暗一档，看着像被禁用了。
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(theme.primary)
                     .frame(width: 26, height: 26)
-                    .background(DS.OnDark.circle, in: Circle())
+                    .background(theme.circle, in: Circle())
             }
             .buttonStyle(.plain)
             // square.grid.2x2 的系统自带名称是「网格视图」，对读屏来说是错的语义。
@@ -189,9 +190,9 @@ struct ViewerView: View {
             } label: {
                 Image(systemName: "trash")
                     .font(DS.Text.primaryEmphasis)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(theme.primary)
                     .frame(width: 26, height: 26)
-                    .background(DS.OnDark.circle, in: Circle())
+                    .background(theme.circle, in: Circle())
             }
             .buttonStyle(.plain)
             .help("移到废纸篓（⌘⌫）")
@@ -201,16 +202,16 @@ struct ViewerView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(DS.Text.secondaryEmphasis)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.active)
                     .frame(width: 26, height: 26)
-                    .background(DS.OnDark.circleActive, in: Circle())
+                    .background(theme.circleActive, in: Circle())
             }
             .buttonStyle(.plain)
             .help("退出查看器（ESC）")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(DS.OnDark.bar)
+        .background(theme.bar)
     }
 
     private var subtitle: String {
@@ -233,10 +234,10 @@ struct ViewerView: View {
         Text(indexText)
             .font(DS.Text.secondary)
             .monospacedDigit()
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(theme.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.black.opacity(0.45), in: Capsule())
+            .background(theme.panel, in: Capsule())
     }
 
     private var controlBar: some View {
@@ -244,7 +245,7 @@ struct ViewerView: View {
             Text(indexText)
                 .font(DS.Text.secondary)
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(theme.secondary)
                 .padding(.trailing, 4)
 
             separator
@@ -290,18 +291,18 @@ struct ViewerView: View {
         }
         .buttonStyle(.plain)
         .font(DS.Text.primary)
-        .foregroundStyle(.white)
+        .foregroundStyle(theme.primary)
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(DS.OnDark.hairline))
+        .overlay(Capsule().strokeBorder(theme.hairline))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .environment(\.colorScheme, .dark)
     }
 
     private var separator: some View {
         Rectangle()
-            .fill(DS.OnDark.hairline)
+            .fill(theme.hairline)
             .frame(width: 1, height: 16)
     }
 
@@ -356,14 +357,15 @@ private struct PanelToggleButton: View {
     let isOn: Bool
     let help: String
     let action: () -> Void
+    @Environment(\.viewerTheme) private var theme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(DS.Text.primaryEmphasis)
-                .foregroundStyle(isOn ? Color.white : DS.OnDark.inactive)
+                .foregroundStyle(isOn ? theme.active : theme.inactive)
                 .frame(width: 26, height: 26)
-                .background(Color.white.opacity(isOn ? 0.18 : 0.06), in: Circle())
+                .background(isOn ? theme.circleActive : theme.circle, in: Circle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -378,6 +380,7 @@ private struct PanelToggleButton: View {
 struct VideoStageView: View {
     let item: MediaItem
     @ObservedObject var model: ViewerModel
+    @Environment(\.viewerTheme) private var theme
 
     var body: some View {
         Group {
@@ -395,13 +398,13 @@ struct VideoStageView: View {
                         .font(DS.Text.primary)
                     Text(item.fileName)
                         .font(DS.Text.secondary)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(theme.inactive)
                 }
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(theme.primary)
             } else {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(.white.opacity(0.7))
+                    .tint(theme.secondary)
             }
         }
     }
