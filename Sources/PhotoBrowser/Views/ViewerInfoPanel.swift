@@ -11,46 +11,48 @@ struct ViewerInfoPanel: View {
     static let width: CGFloat = 296
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 16) {
-                if let summary = details?.summaryText {
-                    Text(summary)
-                        .font(DS.Text.primaryEmphasis)
-                        .foregroundStyle(theme.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 2)
-                }
+        ScrollerFitted {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let summary = details?.summaryText {
+                        Text(summary)
+                            .font(DS.Text.primaryEmphasis)
+                            .foregroundStyle(theme.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 2)
+                    }
 
-                ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(section.title)
-                            .font(DS.Text.captionEmphasis)
-                            .foregroundStyle(theme.secondary)
-                            .textCase(.uppercase)
-                            .tracking(0.6)
-                        ForEach(section.rows) { row in
-                            InfoRow(label: row.label, value: row.value)
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.title)
+                                .font(DS.Text.captionEmphasis)
+                                .foregroundStyle(theme.secondary)
+                                .textCase(.uppercase)
+                                .tracking(0.6)
+                            ForEach(section.rows) { row in
+                                InfoRow(label: row.label, value: row.value)
+                            }
                         }
                     }
-                }
 
-                if details == nil {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small).scaleEffect(0.7)
-                        Text("正在读取元数据…")
+                    if details == nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small).scaleEffect(0.7)
+                            Text("正在读取元数据…")
+                                .font(DS.Text.secondary)
+                                .foregroundStyle(theme.faint)
+                        }
+                        .padding(.top, 2)
+                    } else if sections.isEmpty {
+                        Text("这张文件没有可用的元数据")
                             .font(DS.Text.secondary)
                             .foregroundStyle(theme.faint)
                     }
-                    .padding(.top, 2)
-                } else if sections.isEmpty {
-                    Text("这张文件没有可用的元数据")
-                        .font(DS.Text.secondary)
-                        .foregroundStyle(theme.faint)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                }
         }
         .frame(width: Self.width)
         .background(theme.panel)

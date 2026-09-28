@@ -61,98 +61,107 @@ struct GalleryView: View {
     private let coordinateSpace = "gallery.scroll"
 
     var body: some View {
-        GeometryReader { geometry in
-            let layout = makeLayout(width: geometry.size.width)
-            let columns = makeColumns(layout: layout)
+        // 外面这层只负责给常显滚动条让出位置（见 ScrollerFit.swift）。
+        ScrollerFitted {
+            GeometryReader { geometry in
+                let layout = makeLayout(width: geometry.size.width)
+                let columns = makeColumns(layout: layout)
 
-            ScrollViewReader { proxy in
-                let scrollView = ScrollView(.vertical, showsIndicators: true) {
-                    VStack(spacing: 0) {
-                        // 零高度、参与正常布局的探针：随内容滚动而改变位置，
-                        // 是 SwiftUI 里追踪滚动偏移最稳定的做法。
-                        ScrollOffsetReader(coordinateSpace: coordinateSpace)
-                            .frame(height: 0)
+                ScrollViewReader { proxy in
+                    // 滚动条常显：照片墙这种长列表，用户得随时能拖。
+                    //
+                    // 这里只负责「别淡出」；滚动条**画在哪儿**是外面 ScrollerFitted 的事 ——
+                    // 系统用常显滚动条时 SwiftUI 会把平台视图撑宽一条滚动条，
+                    // 那条会溢出到隔壁面板上（抓不住）或者窗口外面（看不见）。
+                    let scrollView = ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: 0) {
+                            // 零高度、参与正常布局的探针：随内容滚动而改变位置，
+                            // 是 SwiftUI 里追踪滚动偏移最稳定的做法。
+                            ScrollOffsetReader(coordinateSpace: coordinateSpace)
+                                .frame(height: 0)
 
-                        HStack(alignment: .top, spacing: layout.spacing) {
-                            ForEach(columns.indices, id: \.self) { columnIndex in
-                                LazyVStack(alignment: .center, spacing: layout.spacing) {
-                                    ForEach(columns[columnIndex]) { cell in
-                                        PhotoCell(
-                                            item: cell.item,
-                                            width: layout.columnWidth,
-                                            height: cell.height,
-                                            isSelected: state.selectedIDs.contains(cell.item.id),
-                                            onDelete: { state.moveToTrash([cell.item.id]) },
-                                            onReveal: { state.revealInFinder(cell.item.url) },
-                                            onToggleSelection: { state.toggleSelection(cell.item.id) },
-                                            rating: state.rating(for: cell.item.id),
-                                            flag: state.flag(for: cell.item.id))
-                                        .id(cell.item.id)
-                                        // 格子滚进屏幕时才去取它的评分 / 旗标（只读看得见的那些）。
-                                        .onAppear { state.requestRecord(for: cell.item.id) }
-                                        // 只挂**一个**单击手势：单击立刻选中，第二下由 AppState
-                                        // 自己按系统双击间隔认出来（见 `handleCellTap`）。
-                                        //
-                                        // 不能用 `.onTapGesture(count: 2)` + 单击两件套：同一个格子上
-                                        // 挂两个手势时，SwiftUI 必须等双击间隔过完、确认没有第二下，
-                                        // 才敢把第一下当单击交出来 —— 于是每次单击选中都慢半拍
-                                        // （0.3–0.5s，且随系统「双击速度」变长）。回车/空格走的是
-                                        // 键盘通道，不经过这层判定，所以那两个一直是即时的。
-                                        .onTapGesture {
-                                            // ⌘ 加减选、⇧ 连选，普通点击选中。
-                                            let flags = NSEvent.modifierFlags
-                                            state.handleCellTap(
-                                                itemID: cell.item.id,
-                                                command: flags.contains(.command),
-                                                shift: flags.contains(.shift))
+                            HStack(alignment: .top, spacing: layout.spacing) {
+                                ForEach(columns.indices, id: \.self) { columnIndex in
+                                    LazyVStack(alignment: .center, spacing: layout.spacing) {
+                                        ForEach(columns[columnIndex]) { cell in
+                                            PhotoCell(
+                                                item: cell.item,
+                                                width: layout.columnWidth,
+                                                height: cell.height,
+                                                isSelected: state.selectedIDs.contains(cell.item.id),
+                                                onDelete: { state.moveToTrash([cell.item.id]) },
+                                                onReveal: { state.revealInFinder(cell.item.url) },
+                                                onToggleSelection: { state.toggleSelection(cell.item.id) },
+                                                rating: state.rating(for: cell.item.id),
+                                                flag: state.flag(for: cell.item.id))
+                                            .id(cell.item.id)
+                                            // 格子滚进屏幕时才去取它的评分 / 旗标（只读看得见的那些）。
+                                            .onAppear { state.requestRecord(for: cell.item.id) }
+                                            // 只挂**一个**单击手势：单击立刻选中，第二下由 AppState
+                                            // 自己按系统双击间隔认出来（见 `handleCellTap`）。
+                                            //
+                                            // 不能用 `.onTapGesture(count: 2)` + 单击两件套：同一个格子上
+                                            // 挂两个手势时，SwiftUI 必须等双击间隔过完、确认没有第二下，
+                                            // 才敢把第一下当单击交出来 —— 于是每次单击选中都慢半拍
+                                            // （0.3–0.5s，且随系统「双击速度」变长）。回车/空格走的是
+                                            // 键盘通道，不经过这层判定，所以那两个一直是即时的。
+                                            .onTapGesture {
+                                                // ⌘ 加减选、⇧ 连选，普通点击选中。
+                                                let flags = NSEvent.modifierFlags
+                                                state.handleCellTap(
+                                                    itemID: cell.item.id,
+                                                    command: flags.contains(.command),
+                                                    shift: flags.contains(.shift))
+                                            }
                                         }
                                     }
+                                    .frame(width: layout.columnWidth, alignment: .top)
                                 }
-                                .frame(width: layout.columnWidth, alignment: .top)
+                            }
+                            .padding(.horizontal, layout.pageMargin)
+                            .padding(.top, layout.spacing)
+                            .padding(.bottom, 48)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                    }
+                    .coordinateSpace(.named(coordinateSpace))
+                    .scrollIndicators(.visible)
+
+                    Group {
+                        if #available(macOS 15.0, *) {
+                            // macOS 15+：直接读取滚动几何，最稳。
+                            scrollView.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                                geometry.contentOffset.y + geometry.contentInsets.top
+                            } action: { _, newValue in
+                                handleScrollOffset(newValue, layout: layout)
+                            }
+                        } else {
+                            scrollView.onPreferenceChange(ScrollOffsetKey.self) { offset in
+                                handleScrollOffset(offset, layout: layout)
                             }
                         }
-                        .padding(.horizontal, layout.pageMargin)
-                        .padding(.top, layout.spacing)
-                        .padding(.bottom, 48)
-                        .frame(maxWidth: .infinity, alignment: .center)
                     }
-                }
-                .coordinateSpace(.named(coordinateSpace))
-
-                Group {
-                    if #available(macOS 15.0, *) {
-                        // macOS 15+：直接读取滚动几何，最稳。
-                        scrollView.onScrollGeometryChange(for: CGFloat.self) { geometry in
-                            geometry.contentOffset.y + geometry.contentInsets.top
-                        } action: { _, newValue in
-                            handleScrollOffset(newValue, layout: layout)
+                    .onChange(of: state.displayItems) { _, _ in
+                        attemptRestore(proxy: proxy, layout: layout)
+                    }
+                    // 从查看器退回来：滚到刚才那张，接着挑。
+                    .onChange(of: state.revealRequestID) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(id, anchor: .center)
                         }
-                    } else {
-                        scrollView.onPreferenceChange(ScrollOffsetKey.self) { offset in
-                            handleScrollOffset(offset, layout: layout)
+                        state.consumeRevealRequest()
+                    }
+                    .onAppear {
+                        reporter.onTopItemChange = { [weak state] id in
+                            state?.recordTopItem(id)
                         }
+                        attemptRestore(proxy: proxy, layout: layout)
                     }
-                }
-                .onChange(of: state.displayItems) { _, _ in
-                    attemptRestore(proxy: proxy, layout: layout)
-                }
-                // 从查看器退回来：滚到刚才那张，接着挑。
-                .onChange(of: state.revealRequestID) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(id, anchor: .center)
+                    // 方向键的 ↑↓ 要知道「一行几张」，列数只有这里算得出来。
+                    .task(id: layout.columnCount) {
+                        state.gridColumnCount = layout.columnCount
                     }
-                    state.consumeRevealRequest()
-                }
-                .onAppear {
-                    reporter.onTopItemChange = { [weak state] id in
-                        state?.recordTopItem(id)
-                    }
-                    attemptRestore(proxy: proxy, layout: layout)
-                }
-                // 方向键的 ↑↓ 要知道「一行几张」，列数只有这里算得出来。
-                .task(id: layout.columnCount) {
-                    state.gridColumnCount = layout.columnCount
                 }
             }
         }

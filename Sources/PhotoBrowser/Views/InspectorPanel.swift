@@ -52,58 +52,60 @@ struct InspectorPanel: View {
     }
 
     private func content(for item: MediaItem) -> some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 16) {
-                thumbnail(for: item)
-                    // 预览带到文件名之间再单独多让一点：这一处最容易显得「文字顶着图」。
-                    .padding(.bottom, 6)
-                titleBlock(for: item)
-                ratingRow(for: item)
+        ScrollerFitted {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 16) {
+                    thumbnail(for: item)
+                        // 预览带到文件名之间再单独多让一点：这一处最容易显得「文字顶着图」。
+                        .padding(.bottom, 6)
+                    titleBlock(for: item)
+                    ratingRow(for: item)
 
-                if let summary = state.inspectorDetails?.summaryText {
-                    Text(summary)
-                        .font(DS.Text.secondary)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(section.title)
-                            .font(DS.Text.captionEmphasis)
+                    if let summary = state.inspectorDetails?.summaryText {
+                        Text(summary)
+                            .font(DS.Text.secondary)
                             .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                            .tracking(0.6)
-                        ForEach(section.rows) { row in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(row.label)
-                                    .font(DS.Text.secondary)
-                                    .foregroundStyle(.secondary)
-                                    // 只给标签留够宽度就好：留太宽，值那一列会飘到中间去，
-                                    // 整栏看着就散。
-                                    .frame(width: 54, alignment: .leading)
-                                Text(row.value)
-                                    .font(DS.Text.primaryNumber)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(section.title)
+                                .font(DS.Text.captionEmphasis)
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .tracking(0.6)
+                            ForEach(section.rows) { row in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(row.label)
+                                        .font(DS.Text.secondary)
+                                        .foregroundStyle(.secondary)
+                                        // 只给标签留够宽度就好：留太宽，值那一列会飘到中间去，
+                                        // 整栏看着就散。
+                                        .frame(width: 54, alignment: .leading)
+                                    Text(row.value)
+                                        .font(DS.Text.primaryNumber)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 0)
+                                }
                             }
                         }
                     }
-                }
 
-                if state.inspectorDetails == nil {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small).scaleEffect(0.7)
-                        Text("正在读取元数据…")
-                            .font(DS.Text.secondary)
-                            .foregroundStyle(.tertiary)
+                    if state.inspectorDetails == nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small).scaleEffect(0.7)
+                            Text("正在读取元数据…")
+                                .font(DS.Text.secondary)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
+                .padding(.horizontal, Self.horizontalPadding)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, Self.horizontalPadding)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -116,7 +118,9 @@ struct InspectorPanel: View {
     /// - 只按比例出图 + 左对齐也不行，图会贴着左边、右边空一大块。
     /// 所以：**按比例、居中、不套框**，只在上下留出固定高度，翻页时下面的内容不会跳。
     private func thumbnail(for item: MediaItem) -> some View {
-        let available = Self.width - Self.horizontalPadding * 2
+        // 常显滚动条会占掉一条宽度（见 ScrollerFit.swift），这一栏真正能用的宽度要把它扣掉，
+        // 否则缩略图会宽出 15pt，右边缘被裁掉。
+        let available = Self.width - ScrollerMetrics.reservedWidth - Self.horizontalPadding * 2
         let maxHeight: CGFloat = 150
         let aspect = min(max(item.layoutAspectRatio, 0.4), 3.0)
         var width = available

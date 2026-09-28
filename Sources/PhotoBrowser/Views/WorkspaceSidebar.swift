@@ -16,13 +16,15 @@ struct WorkspaceSidebar: View {
         VStack(spacing: 0) {
             header
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    allItemsRow
-                    folderSection
+            ScrollerFitted {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        allItemsRow
+                        folderSection
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
             }
             Divider()
             footer
