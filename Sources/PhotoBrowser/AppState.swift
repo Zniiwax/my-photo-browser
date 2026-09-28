@@ -101,18 +101,9 @@ final class AppState: ObservableObject {
     /// 和查看器一样只读「当前这一张」：为了右栏去解析整个库的 EXIF 是不划算的。
     @Published private(set) var inspectorDetails: MediaDetails?
 
-    /// 空格快速查看的那张（不离开网格瞄一眼大图）。
-    @Published private(set) var quickLookItemID: String?
-
     /// 当前网格有几列。↑↓ 按一行跳要它 —— 由照片墙在布局时写入。
     /// 故意不是 `@Published`：这只是给键盘用的读数，不该触发重绘。
     var gridColumnCount = 1
-
-    var quickLookItem: MediaItem? {
-        guard let quickLookItemID, let index = indexByID[quickLookItemID],
-              allItems.indices.contains(index) else { return nil }
-        return allItems[index]
-    }
 
     func loadInspectorDetails() {
         guard let item = focusedItem else {
@@ -140,39 +131,6 @@ final class AppState: ObservableObject {
                 self.inspectorDetails = loaded
             }
         }
-    }
-
-    // MARK: - 快速查看
-
-    func toggleQuickLook() {
-        if quickLookItemID != nil {
-            quickLookItemID = nil
-            return
-        }
-        guard let item = focusedItem ?? displayItems.first else { return }
-        quickLookItemID = item.id
-    }
-
-    func closeQuickLook() {
-        quickLookItemID = nil
-    }
-
-    /// 浮层里翻上一张 / 下一张。
-    ///
-    /// **不动选中、不动网格滚动** —— 这正是浮层和查看器的分工：
-    /// 「连拍里快速过一遍，但我还没决定要选哪张」（要决定时按回车进查看器）。
-    func quickLookAdvance(by offset: Int) {
-        guard let quickLookItemID,
-              let index = displayItems.firstIndex(where: { $0.id == quickLookItemID }) else { return }
-        let next = min(max(index + offset, 0), displayItems.count - 1)
-        self.quickLookItemID = displayItems[next].id
-    }
-
-    /// 浮层里这张在网格中的位置（`n / 总数`），浮层底部用。
-    var quickLookPosition: (number: Int, total: Int)? {
-        guard let quickLookItemID,
-              let index = displayItems.firstIndex(where: { $0.id == quickLookItemID }) else { return nil }
-        return (index + 1, displayItems.count)
     }
 
     /// 左侧工作区栏是否显示。窄窗口下可以收起来。
@@ -568,7 +526,6 @@ final class AppState: ObservableObject {
         selectedPath = nil
         expandedPaths = []
         scannedFolders = []
-        quickLookItemID = nil
         resetWorkspace()
         persistWorkspace()
         persistExpanded()
@@ -1072,8 +1029,6 @@ final class AppState: ObservableObject {
 
     func openViewer(itemID: String) {
         guard displayItems.contains(where: { $0.id == itemID }) else { return }
-        // 从「空格瞄一眼」升格成正经查看器：浮层该收掉了。
-        quickLookItemID = nil
         viewerItemID = itemID
         persistence.lastViewedItemPath = itemID
         flushPendingPersistence()

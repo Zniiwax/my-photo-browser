@@ -23,12 +23,6 @@ struct RootView: View {
                     .zIndex(1)
             }
 
-            if let item = state.quickLookItem {
-                QuickLookOverlay(state: state, item: item)
-                    .transition(.opacity)
-                    .zIndex(2)
-            }
-
             bannerLayer
         }
         .frame(minWidth: 660, minHeight: 480)
@@ -67,20 +61,15 @@ struct RootView: View {
                 && state.layoutStudio == nil
                 && state.displayItems.isEmpty == false
         }
-        gridKeys.hasOverlay = { [weak state] in state?.quickLookItem != nil }
         gridKeys.columnCount = { [weak state] in state?.gridColumnCount ?? 1 }
         gridKeys.onMove = { [weak state] offset in state?.moveSelection(by: offset) }
-        gridKeys.onOverlayMove = { [weak state] offset in state?.quickLookAdvance(by: offset) }
         gridKeys.onOpen = { [weak state] in
             guard let state else { return }
-            // 浮层开着时，回车看的是浮层里那张 —— 不是网格里那层已经换了位置的选中。
-            guard let id = state.quickLookItem?.id ?? state.focusedItem?.id else { return }
+            guard let id = state.focusedItem?.id else { return }
             state.openViewer(itemID: id)
         }
-        gridKeys.onQuickLook = { [weak state] in state?.toggleQuickLook() }
         gridKeys.onCancel = { [weak state] in
-            guard let state else { return }
-            if state.quickLookItem != nil { state.closeQuickLook() } else { state.clearSelection() }
+            state?.clearSelection()
         }
     }
 
