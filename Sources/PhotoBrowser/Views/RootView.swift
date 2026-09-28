@@ -71,6 +71,8 @@ struct RootView: View {
         gridKeys.onCancel = { [weak state] in
             state?.clearSelection()
         }
+        gridKeys.onRate = { [weak state] value in state?.setRating(value) }
+        gridKeys.onFlag = { [weak state] flag in state?.setFlag(flag) }
     }
 
     @ViewBuilder

@@ -222,6 +222,32 @@ struct HeaderBar: View {
             Toggle("RAW / JPEG 成对删除", isOn: $state.deletePairedRawJPEG)
                 .help("删除照片时，连同同名的 RAW / JPEG 一起移到废纸篓")
 
+            Divider()
+
+            Picker("最低星级", selection: Binding(
+                get: { state.filter.minimumRating },
+                set: { state.filter.minimumRating = $0 })) {
+                Text("不限").tag(0)
+                ForEach(1...5, id: \.self) { value in
+                    Text("≥ \(value) 星").tag(value)
+                }
+            }
+            .pickerStyle(.inline)
+
+            Toggle("只看保留", isOn: Binding(
+                get: { state.filter.flag == .pick },
+                set: { state.filter.flag = $0 ? .pick : nil }))
+
+            Toggle("隐藏淘汰", isOn: Binding(
+                get: { !state.filter.includeRejected },
+                set: { state.filter.includeRejected = !$0 }))
+
+            if state.filter.isActive {
+                Button("清除筛选") { state.filter = .none }
+            }
+
+            Divider()
+
             Picker("显示密度", selection: $state.density) {
                 ForEach(MasonryDensity.allCases) { density in
                     Text(density.title).tag(density)

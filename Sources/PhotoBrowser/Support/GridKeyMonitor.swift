@@ -1,4 +1,5 @@
 import AppKit
+import PhotoBrowserCore
 
 /// 网格上的键盘操作。
 ///
@@ -9,12 +10,15 @@ import AppKit
 /// - 网格里 `←→` = 换选中，`↑↓` = 上下换一行
 /// - `回车` = 进查看器（认真看）
 /// - `⎋` = 取消选中
+/// - `0`–`5` = 打分，`P` = 保留，`X` = 淘汰，`U` = 清除旗标
 @MainActor
 final class GridKeyMonitor {
     /// `offset` 已经按「一行有多少列」算好了。
     var onMove: ((Int) -> Void)?
     var onOpen: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onRate: ((Int) -> Void)?
+    var onFlag: ((PhotoFlag) -> Void)?
     /// 当前一行有多少列 —— ↑↓ 要知道跳几张。
     var columnCount: (() -> Int)?
     /// 现在该不该由网格接管键盘（查看器开着、排版面板开着、正在打字时都不该）。
@@ -51,7 +55,28 @@ final class GridKeyMonitor {
         case 125: onMove?(columns); return true               // ↓
         case 53: onCancel?(); return true                     // ⎋
         case 36, 76: onOpen?(); return true                   // 回车 / 小键盘回车
-        default: return false
+        default: break
+        }
+
+        // 字母 / 数字键：打分与旗标（挑片时手不离键盘的那条路）
+        guard let characters = event.charactersIgnoringModifiers, !characters.isEmpty else {
+            return false
+        }
+        switch characters {
+        case "0", "1", "2", "3", "4", "5":
+            onRate?(Int(characters) ?? 0)
+            return true
+        case "p", "P":
+            onFlag?(.pick)
+            return true
+        case "x", "X":
+            onFlag?(.reject)
+            return true
+        case "u", "U":
+            onFlag?(.none)
+            return true
+        default:
+            return false
         }
     }
 }

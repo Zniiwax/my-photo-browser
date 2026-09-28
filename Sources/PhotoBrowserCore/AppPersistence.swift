@@ -28,6 +28,9 @@ public final class AppPersistence {
         static let showWorkspaceSidebar = "showWorkspaceSidebar"
         static let workspaceExpandedPaths = "workspaceExpandedPaths"
         static let showInspector = "showInspector"
+        static let catalogMinimumRating = "catalogMinimumRating"
+        static let catalogFlag = "catalogFlag"
+        static let catalogIncludeRejected = "catalogIncludeRejected"
     }
 
     public static let windowFrameAutosaveName = "PhotoBrowserMainWindowFrame"
@@ -242,5 +245,28 @@ public final class AppPersistence {
             return defaults.bool(forKey: Key.showInspector)
         }
         set { defaults.set(newValue, forKey: Key.showInspector) }
+    }
+
+    // MARK: - 筛选（评分 / 旗标）
+
+    /// 最低星级（0 = 不筛）。
+    public var catalogMinimumRating: Int {
+        get { defaults.integer(forKey: Key.catalogMinimumRating) }
+        set { defaults.set(newValue, forKey: Key.catalogMinimumRating) }
+    }
+
+    /// 只看某个旗标（空串 = 不筛）。
+    public var catalogFlag: String {
+        get { defaults.string(forKey: Key.catalogFlag) ?? "" }
+        set { defaults.set(newValue, forKey: Key.catalogFlag) }
+    }
+
+    /// 是否把「淘汰」的也算进网格。默认算（没筛的时候不该凭空少一截）。
+    public var catalogIncludeRejected: Bool {
+        get {
+            if defaults.object(forKey: Key.catalogIncludeRejected) == nil { return true }
+            return defaults.bool(forKey: Key.catalogIncludeRejected)
+        }
+        set { defaults.set(newValue, forKey: Key.catalogIncludeRejected) }
     }
 }

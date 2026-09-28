@@ -10,6 +10,9 @@ struct PhotoCell: View {
     var onDelete: () -> Void = {}
     var onReveal: () -> Void = {}
     var onToggleSelection: () -> Void = {}
+    /// 评分与旗标（0 / .none = 还没标）。挑片时用它一眼看出标过的。
+    var rating: Int = 0
+    var flag: PhotoFlag = .none
 
     @State private var image: CGImage?
     @State private var failed = false
@@ -46,6 +49,7 @@ struct PhotoCell: View {
 
             topControls
             selectionBadge
+            ratingBadge
 
             if item.kind.isVideo {
                 VStack {
@@ -62,6 +66,8 @@ struct PhotoCell: View {
         }
         .frame(width: width, height: max(1, height - Self.captionHeight))
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
+        // 「淘汰」直接压暗：挑完片回看时，一眼能看出哪些是不打算要的。
+        .opacity(flag == .reject ? 0.38 : 1)
         .overlay(
             RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
                 .strokeBorder(
@@ -90,10 +96,18 @@ struct PhotoCell: View {
     /// 参考 Lightroom 那种做法 —— 常驻显示，不用悬停去猜是哪张。
     private var caption: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(item.fileName)
-                .font(DS.Text.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            HStack(spacing: 4) {
+                // 旗标放在文件名前面：它是「要不要」的判断，比文件名更重要。
+                if flag != .none {
+                    Image(systemName: flag == .pick ? "flag.fill" : "flag.slash")
+                        .font(DS.Text.glyph)
+                        .foregroundStyle(flag == .pick ? Color.green : Color.red)
+                }
+                Text(item.fileName)
+                    .font(DS.Text.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
 
             if let meta = item.captionMetaText {
                 Text(meta)
@@ -104,6 +118,34 @@ struct PhotoCell: View {
             }
         }
         .frame(width: width, alignment: .leading)
+    }
+
+    /// 左下角的星级。有分就一直显示，没分时悬停露一排空心星（提示这里能打分）。
+    /// 压在照片上，所以带一层柔影 —— 亮照片上也看得见。
+    @ViewBuilder
+    private var ratingBadge: some View {
+        if rating > 0 || hovering {
+            VStack {
+                Spacer()
+                HStack {
+                    HStack(spacing: 1) {
+                        ForEach(1...5, id: \.self) { index in
+                            Image(systemName: index <= rating ? "star.fill" : "star")
+                                .font(.system(size: 9))
+                                .foregroundStyle(
+                                    index <= rating
+                                        ? Color.yellow
+                                        : Color.white.opacity(0.7))
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+                    Spacer()
+                }
+                .padding(6)
+            }
+            // 视频角标也在右下角，星级在左下角，互不打架。
+            .allowsHitTesting(false)
+        }
     }
 
     /// 说明区的高度，必须和布局引擎里留的那份一致。

@@ -51,6 +51,7 @@ struct InspectorPanel: View {
             VStack(alignment: .leading, spacing: 14) {
                 thumbnail(for: item)
                 titleBlock(for: item)
+                ratingRow(for: item)
 
                 if let summary = state.inspectorDetails?.summaryText {
                     Text(summary)
@@ -122,6 +123,54 @@ struct InspectorPanel: View {
             .font(DS.Text.caption)
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// 评分与旗标。鼠标党的入口 —— 键盘党用 0–5 / P / X。
+    private func ratingRow(for item: MediaItem) -> some View {
+        let rating = state.rating(for: item.id)
+        let flag = state.flag(for: item.id)
+        return HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                ForEach(1...5, id: \.self) { index in
+                    Button {
+                        // 再点同一档 = 取消（和 Lightroom 一致）
+                        state.selectOnlyForRating(item.id)
+                        state.setRating(index == rating ? 0 : index)
+                    } label: {
+                        Image(systemName: index <= rating ? "star.fill" : "star")
+                            .font(.system(size: 13))
+                            .foregroundStyle(index <= rating ? Color.yellow : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(index) 星")
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                state.selectOnlyForRating(item.id)
+                state.setFlag(flag == .pick ? .none : .pick)
+            } label: {
+                Image(systemName: flag == .pick ? "flag.fill" : "flag")
+                    .font(DS.Text.icon)
+                    .foregroundStyle(flag == .pick ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("保留（P）")
+
+            Button {
+                state.selectOnlyForRating(item.id)
+                state.setFlag(flag == .reject ? .none : .reject)
+            } label: {
+                Image(systemName: flag == .reject ? "flag.slash.fill" : "flag.slash")
+                    .font(DS.Text.icon)
+                    .foregroundStyle(flag == .reject ? Color.red : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("淘汰（X）")
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: - 信息行

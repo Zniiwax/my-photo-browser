@@ -84,7 +84,9 @@ struct GalleryView: View {
                                             isSelected: state.selectedIDs.contains(cell.item.id),
                                             onDelete: { state.moveToTrash([cell.item.id]) },
                                             onReveal: { state.revealInFinder(cell.item.url) },
-                                            onToggleSelection: { state.toggleSelection(cell.item.id) })
+                                            onToggleSelection: { state.toggleSelection(cell.item.id) },
+                                            rating: state.rating(for: cell.item.id),
+                                            flag: state.flag(for: cell.item.id))
                                         .id(cell.item.id)
                                         // 只挂**一个**单击手势：单击立刻选中，第二下由 AppState
                                         // 自己按系统双击间隔认出来（见 `handleCellTap`）。

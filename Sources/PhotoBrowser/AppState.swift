@@ -105,6 +105,71 @@ final class AppState: ObservableObject {
     /// 故意不是 `@Published`：这只是给键盘用的读数，不该触发重绘。
     var gridColumnCount = 1
 
+    // MARK: - 索引库（评分 / 旗标 / 标签）
+
+    /// 本地索引库。**打不开也不影响浏览** —— 那时评分这些功能静默降级，
+    /// 照片该怎么看还怎么看（索引是附加价值，不该成为单点故障）。
+    private(set) var catalog: MediaCatalog?
+
+    /// 网格里看得见的那几张的评分 / 旗标。
+    @Published private(set) var visibleRecords: [String: PhotoRecord] = [:]
+
+    /// 筛选条件（星级 / 旗标 / 标签），改完立刻重新筛。
+    @Published var filter: CatalogFilter {
+        didSet {
+            guard filter != oldValue else { return }
+            persistence.catalogMinimumRating = filter.minimumRating
+            persistence.catalogFlag = filter.flag.map { $0 == .none ? "" : $0.rawValue } ?? ""
+            persistence.catalogIncludeRejected = filter.includeRejected
+            rebuildDisplay(applySort: true)
+            pruneSelectionToDisplay()
+        }
+    }
+
+    /// 某一张的评分（没记录就是 0）。
+    func rating(for itemID: String) -> Int { visibleRecords[itemID]?.rating ?? 0 }
+
+    func flag(for itemID: String) -> PhotoFlag { visibleRecords[itemID]?.flag ?? .none }
+
+    /// 给选中的这些打分 / 打旗标（挑片时手不离键盘的那条路）。
+    func setRating(_ value: Int) {
+        applyRecordChange(to: selectedItemIDs) { $0.rating = min(max(value, 0), 5) }
+    }
+
+    func setFlag(_ value: PhotoFlag) {
+        applyRecordChange(to: selectedItemIDs) { $0.flag = value }
+    }
+
+    /// 选中的条目（按选中顺序，没有顺序时按集合）。
+    var selectedItemIDs: [String] {
+        selectedOrder.isEmpty ? selectedIDs.sorted() : selectedOrder
+    }
+
+    /// 从检视器打分 / 打旗标前调用：确保「正在看的那张」在选中集合里，
+    /// 否则打分的对象是空的。已经在多选里就保持多选（一次给一批打分）。
+    func selectOnlyForRating(_ itemID: String) {
+        guard !selectedIDs.contains(itemID) else { return }
+        selectOnly(itemID)
+    }
+
+    private func applyRecordChange(to itemIDs: [String], _ change: (inout PhotoRecord) -> Void) {
+        guard let catalog, !itemIDs.isEmpty else { return }
+        try? catalog.update(paths: itemIDs, change)
+        // 记录变了，网格和筛选结果都可能跟着变（比如按「≥3 星」筛着，改成了 2 星就该消失）。
+        rebuildDisplay(applySort: true)
+        pruneSelectionToDisplay()
+        // 检视器里那一份也刷新，否则右栏还显示旧星级。
+        loadInspectorDetails()
+    }
+
+    private func reloadVisibleRecords() {
+        guard let catalog, !displayItems.isEmpty else {
+            visibleRecords = [:]
+            return
+        }
+        visibleRecords = catalog.records(for: displayItems.map(\.id))
+    }
+
     func loadInspectorDetails() {
         guard let item = focusedItem else {
             inspectorTask?.cancel()
@@ -242,6 +307,15 @@ final class AppState: ObservableObject {
         self.appearance = AppearanceMode(rawValue: persistence.appearanceMode) ?? .system
         self.showSidebar = persistence.showWorkspaceSidebar
         self.showInspector = persistence.showInspector
+        self.filter = CatalogFilter(
+            minimumRating: persistence.catalogMinimumRating,
+            flag: PhotoFlag(rawValue: persistence.catalogFlag),
+            includeRejected: persistence.catalogIncludeRejected)
+        // 索引库打不开也照常浏览：评分这些功能静默降级，不拦着用户看图。
+        self.catalog = (try? MediaCatalog.openDefault())
+        if self.catalog == nil {
+            DebugLog.log("索引库打不开：评分 / 旗标这次不会保存")
+        }
         // 没存过 = 第一次用：先把根展开，让人一眼看见目录结构；存过就照用户收的收。
         self.expandedPaths = Set(persistence.workspaceExpandedPaths ?? [])
         // 空状态里那句「继续上次」。这里要用静态函数：属性还没初始化完，
@@ -649,12 +723,21 @@ final class AppState: ObservableObject {
         let scoped = WorkspaceFiltering.items(allItems, under: selectedPath)
         scopeCounts = .of(scoped)
         var items = showVideos ? scoped : scoped.filter { !$0.kind.isVideo }
+
+        // 评分 / 旗标 / 标签的筛选。注意只筛「网格」，不动侧栏的目录数量 ——
+        // 文件夹里有多少东西是事实，不因为你正在筛 4 星而改变。
+        if filter.isActive, let catalog {
+            let allowed = Set(catalog.matchingPaths(filter))
+            items = items.filter { allowed.contains($0.id) }
+        }
+
         if applySort {
             items = MediaSorting.sorted(items, by: sortMode, order: sortOrder)
         }
         // 注意：MediaItem 只按 id 判等，因此这里不能做去重判断，
         // 否则解析出尺寸 / 时长后 UI 不会刷新。
         displayItems = items
+        reloadVisibleRecords()
     }
 
     // MARK: - 元数据（渐进解析，不阻塞 UI）
@@ -921,6 +1004,8 @@ final class AppState: ObservableObject {
         for entry in removedEntries { counts.remove(entry.item.kind) }
         trashedIDs.formUnion(removedIDs)
         for result in succeeded { evictCaches(for: result.originalURL) }
+        // 故意**不删**索引里的行：废纸篓是可以撤销的，撤销回来时评分和旗标应该还在。
+        // 代价是长期不撤销会留下孤儿行（每行约 2 KB），以后要在「维护」里清一次。
 
         selectedIDs.subtract(removedIDs)
         selectedOrder.removeAll { removedIDs.contains($0) }
