@@ -339,6 +339,8 @@ public enum LayoutPlanner {
             ],
             sourceIndices: [0],
             frameTexts: composition.texts,
+            frameLogos: composition.logos,
+            frameScrim: composition.scrim,
             notes: notes)
     }
 

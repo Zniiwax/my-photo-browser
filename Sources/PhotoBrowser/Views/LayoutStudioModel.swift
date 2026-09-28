@@ -7,6 +7,11 @@ private struct ImageBatch: @unchecked Sendable {
     let images: [CGImage]
 }
 
+/// 同上：模板小样跨线程传回主线程。
+private struct TemplateThumbnailBatch: @unchecked Sendable {
+    let images: [String: CGImage]
+}
+
 /// 排版面板的状态：素材、参数、渲染与导出。
 @MainActor
 final class LayoutStudioModel: ObservableObject {
@@ -28,13 +33,22 @@ final class LayoutStudioModel: ObservableObject {
     @Published private(set) var autoColor: LayoutColor?
     /// 是否处于「在预览上点一下取色」的模式。
     @Published private(set) var isPickingColor = false
+    /// 1:1 批量被张数上限截断时的说明。
+    @Published private(set) var batchLimitNotice: String?
+    /// 相框模板选择用的小样，键是模板 id。
+    @Published private(set) var templateThumbnails: [String: CGImage] = [:]
 
     private var sourceCache: [String: CGImage] = [:]
+    /// 源图尺寸。比图本身小得多，1:1 批量渲染时把源图放掉也留着它 ——
+    /// 「在预览上点一下取色」要靠它把点击位置换算回源图坐标。
+    private var sourceSizeCache: [String: CGSize] = [:]
     /// 最近一次真正出图的素材（1:1 排版里可能有几张因为读不出来被跳过）。
     private var renderedMaterials: [MediaItem] = []
     private var renderTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
     private var generation = 0
+    /// 当前小样是按哪张素材、哪个留白倍数出的 —— 一样就不用重出。
+    private var templateThumbnailKey: String?
 
     init(items: [MediaItem], kind: LayoutKind) {
         self.materials = items
@@ -271,6 +285,7 @@ final class LayoutStudioModel: ObservableObject {
             ? (renderedMaterials.indices.contains(index) ? [renderedMaterials[index]] : [])
             : renderedMaterials
         return items.map { item in
+            if let size = sourceSizeCache[item.id] { return size }
             guard let image = sourceCache[item.id] else { return .zero }
             return CGSize(width: image.width, height: image.height)
         }
@@ -315,87 +330,159 @@ final class LayoutStudioModel: ObservableObject {
             guard let self else { return }
             // 只加载这次真正会用到的素材。N:1 排版最多用前 N 张（拼贴是 7 张），
             // 全选几百张时把全部读进来会直接把内存撑爆。
-            let needed: [MediaItem]
+            var needed: [MediaItem]
             if kind.inputRule.perInput {
                 needed = items
+                // 1:1 是「每张各出一张成品」，成品要一直留在内存里等导出 ——
+                // 相框的成品还是原图尺寸，几十张就是几个 G。按成品占用掐一个上限。
+                let limit = Self.perInputBatchLimit(kind: kind, options: options)
+                if needed.count > limit {
+                    needed = Array(needed.prefix(limit))
+                    self.batchLimitNotice =
+                        "一次最多出 \(limit) 张（成品要一直放在内存里等导出），这次用了前 \(limit) 张。"
+                } else {
+                    self.batchLimitNotice = nil
+                }
             } else if let limit = kind.inputRule.maximum {
                 needed = Array(items.prefix(limit))
             } else {
                 needed = items
             }
 
-            let loaded = await self.loadSources(for: needed)
-            guard !Task.isCancelled else { return }
-
-            // 读不出来的素材一律跳过，剩下的够用就继续 —— 一张坏图不该拖累整个排版。
-            // 只有剩下的不够这个排版用（N:1 有下限）时才停下，让人先去处理。
-            let remaining = loaded.count
-            if remaining < kind.inputRule.minimum {
-                self.isRendering = false
-                self.isPreparing = false
-                self.outputs = []
-                self.plans = []
-                self.status = remaining == 0
-                    ? "这些照片都读不出来。"
-                    : "有 \(items.count - remaining) 张读不出来，剩下的不够「\(kind.title)」用。"
-                return
-            }
-
-            let sources = loaded.map(\.image)
-            guard !sources.isEmpty else {
-                self.isRendering = false
-                self.isPreparing = false
-                self.outputs = []
-                self.plans = []
-                self.status = "这些照片都读不出来。"
-                return
-            }
-            self.renderedMaterials = loaded.map(\.item)
-
-            let batch = ImageBatch(images: sources)
             let wantsColor = kind.usesSampledColor
+            let maxPixelSize = Self.sourceMaxPixelSize(kind: kind, options: options)
+            // 1:1 排版逐块走：读一块 → 规划 → 渲染 → 放掉源图。
+            // 全读进来再渲染的话，几百张 4096px 的源图就是几个 G。
+            let chunkSize = kind.inputRule.perInput ? Self.perInputChunkSize : needed.count
+            var outputs: [CGImage] = []
+            var plans: [LayoutPlan] = []
+            var renderedItems: [MediaItem] = []
+            var autoColor: LayoutColor?
+            var unreadable = 0
 
-            // 相框要逐张的拍摄信息 —— 每张各出一个相框，用的当然是各自的 EXIF。
-            var frameInfos: [FrameInfo?] = Array(repeating: nil, count: sources.count)
-            if kind == .frame {
-                for (index, entry) in loaded.enumerated() {
-                    let details = await MediaMetadataReader.loadDetails(
-                        url: entry.item.url,
-                        kind: entry.item.kind,
-                        fileSize: entry.item.fileSize,
-                        fileDate: entry.item.fileDate)
-                    frameInfos[index] = FrameInfo(details)
-                }
+            for start in stride(from: 0, to: needed.count, by: max(1, chunkSize)) {
+                let chunk = Array(needed[start..<min(start + max(1, chunkSize), needed.count)])
+                let loaded = await self.loadSources(
+                    for: chunk,
+                    maxPixelSize: maxPixelSize,
+                    cache: !kind.inputRule.perInput)
                 guard !Task.isCancelled else { return }
-            }
+                unreadable += chunk.count - loaded.count
 
-            let result = await Task.detached(priority: .userInitiated) {
-                () -> ([CGImage], [LayoutPlan], LayoutColor?) in
-                let plans = Self.makePlans(
-                    kind: kind, options: options, sources: batch.images, frameInfos: frameInfos)
-                var images: [CGImage] = []
-                for plan in plans {
-                    if let image = LayoutRenderer.render(plan: plan, sources: batch.images) {
-                        images.append(image)
+                // 读不出来的素材一律跳过，剩下的够用就继续 —— 一张坏图不该拖累整个排版。
+                guard !loaded.isEmpty else { continue }
+
+                let sources = loaded.map(\.image)
+                // 相框要逐张的拍摄信息 —— 每张各出一个相框，用的当然是各自的 EXIF。
+                var frameInfos: [FrameInfo?] = Array(repeating: nil, count: sources.count)
+                if kind == .frame {
+                    for (index, entry) in loaded.enumerated() {
+                        let details = await MediaMetadataReader.loadDetails(
+                            url: entry.item.url,
+                            kind: entry.item.kind,
+                            fileSize: entry.item.fileSize,
+                            fileDate: entry.item.fileDate)
+                        frameInfos[index] = FrameInfo(details)
                     }
+                    guard !Task.isCancelled else { return }
                 }
-                // 同族色一律以「整张照片的自动取色」为基准，跟当前用的是哪一档无关。
-                let auto = wantsColor ? BlockColorSampler.sample(batch.images[0]) : nil
-                return (images, plans, auto)
-            }.value
+
+                let batch = ImageBatch(images: sources)
+                let result = await Task.detached(priority: .userInitiated) {
+                    () -> ([CGImage], [LayoutPlan], LayoutColor?) in
+                    let chunkPlans = Self.makePlans(
+                        kind: kind, options: options, sources: batch.images, frameInfos: frameInfos)
+                    var images: [CGImage] = []
+                    for plan in chunkPlans {
+                        if let image = LayoutRenderer.render(plan: plan, sources: batch.images) {
+                            images.append(image)
+                        }
+                    }
+                    // 同族色一律以「整张照片的自动取色」为基准，跟当前用的是哪一档无关。
+                    let auto = wantsColor ? BlockColorSampler.sample(batch.images[0]) : nil
+                    return (images, chunkPlans, auto)
+                }.value
+                guard !Task.isCancelled, self.generation == current else { return }
+
+                outputs.append(contentsOf: result.0)
+                plans.append(contentsOf: Array(result.1.prefix(result.0.count)))
+                renderedItems.append(contentsOf: loaded.map(\.item))
+                if autoColor == nil { autoColor = result.2 }
+            }
 
             guard !Task.isCancelled, self.generation == current else { return }
+
+            guard renderedItems.count >= kind.inputRule.minimum else {
+                self.isRendering = false
+                self.isPreparing = false
+                self.outputs = []
+                self.plans = []
+                self.status = renderedItems.isEmpty
+                    ? "这些照片都读不出来。"
+                    : "有 \(unreadable) 张读不出来，剩下的不够「\(kind.title)」用。"
+                return
+            }
+
             self.isRendering = false
             self.isPreparing = false
-            self.outputs = result.0
-            self.plans = Array(result.1.prefix(result.0.count))
-            self.autoColor = result.2
+            self.renderedMaterials = renderedItems
+            self.outputs = outputs
+            self.plans = plans
+            self.autoColor = autoColor
             // 有读不出来的素材就说一声（1:1 排版会跳过它继续出图）。
-            if loaded.count < needed.count {
-                self.status = "有 \(needed.count - loaded.count) 张读不出来，这次跳过了。"
+            if unreadable > 0 {
+                self.status = "有 \(unreadable) 张读不出来，这次跳过了。"
+            } else if let notice = self.batchLimitNotice {
+                self.status = notice
             }
             if self.previewIndex >= self.outputs.count { self.previewIndex = 0 }
+
+            // 相框的模板选择器要 22 张实拍小样 —— 光看模板名选不出东西。
+            if kind == .frame { await self.refreshTemplateThumbnails() }
         }
+    }
+
+    /// 出相框模板的小样：拿当前素材的一张小图，逐个模板各出一张。
+    ///
+    /// 源图压到 240px，22 张全出也就几十毫秒。留白倍数变了要重出（模板本身没变，
+    /// 所以不用跟着换素材重来）。
+    private func refreshTemplateThumbnails() async {
+        guard let item = renderedMaterials.first ?? materials.first else {
+            templateThumbnails = [:]
+            return
+        }
+        let key = "\(item.id)-\(options.frameMarginScale)"
+        guard key != templateThumbnailKey else { return }
+
+        let base = options
+        guard let source = await Task.detached(priority: .utility, operation: {
+            LayoutImageLoader.load(url: item.url, maxPixelSize: 240)
+        }).value else { return }
+        guard !Task.isCancelled else { return }
+
+        let details = await MediaMetadataReader.loadDetails(
+            url: item.url, kind: item.kind,
+            fileSize: item.fileSize, fileDate: item.fileDate)
+        let info = FrameInfo(details)
+        guard !Task.isCancelled else { return }
+
+        let batch = TemplateThumbnailBatch(images: await Task.detached(priority: .utility) {
+            var out: [String: CGImage] = [:]
+            for template in FrameTemplate.builtIn {
+                var perTemplate = base
+                perTemplate.frameTemplateID = template.id
+                perTemplate.frameInfo = info
+                guard let plan = LayoutPlanner.plan(
+                        kind: .frame, options: perTemplate, sources: [source]),
+                      let image = LayoutRenderer.render(plan: plan, sources: [source])
+                else { continue }
+                out[template.id] = image
+            }
+            return out
+        }.value)
+        guard !Task.isCancelled else { return }
+        templateThumbnailKey = key
+        templateThumbnails = batch.images
     }
 
     /// 1:1 排版每张各出一份计划；N:1 排版整组出一份。
@@ -415,7 +502,61 @@ final class LayoutStudioModel: ObservableObject {
         return LayoutPlanner.plan(kind: kind, options: options, sources: sources).map { [$0] } ?? []
     }
 
-    private func loadSources(for items: [MediaItem]) async -> [(item: MediaItem, image: CGImage)] {
+    // MARK: - 1:1 批量的内存账
+
+    /// 一次 1:1 批量最多同时留多少张成品。
+    ///
+    /// 成品要一直留在内存里（预览条要缩略图、导出要原图），所以张数乘以单张大小就是常驻内存。
+    /// 相框是原图尺寸的成品，一张 24MP 的相框就接近 100MB —— 不设上限的话
+    /// 选中几十张就会把内存吃光。这里按 1.5GB 的成品预算折算张数。
+    static let perInputMemoryBudgetBytes = 1_500_000_000
+
+    static func perInputBatchLimit(kind: LayoutKind, options: LayoutOptions) -> Int {
+        guard kind.inputRule.perInput else { return Int.max }
+        let bytes = estimatedOutputBytes(kind: kind, options: options)
+        guard bytes > 0 else { return 64 }
+        return max(1, min(120, perInputMemoryBudgetBytes / bytes))
+    }
+
+    /// 单张成品大概占多少字节。相框的成品是「照片 + 留白」，所以按源图的解码上限估。
+    static func estimatedOutputBytes(kind: LayoutKind, options: LayoutOptions) -> Int {
+        let long: CGFloat
+        if kind == .frame {
+            long = CGFloat(LayoutImageLoader.defaultMaxPixelSize)
+        } else if let size = options.ratio.pixelSize ?? options.canvas {
+            long = max(size.width, size.height)
+        } else {
+            long = layoutAutoCanvasLongEdge
+        }
+        let scale = options.canvasScale.multiplier
+        // 按 3:2 估，够接近了。
+        let width = long * scale
+        return Int(width * width / 1.5 * 4)
+    }
+
+    /// 1:1 逐块处理，一块几张。小一点峰值低，大一点少几次来回。
+    static let perInputChunkSize = 4
+
+    /// 源图解码的长边上限。
+    ///
+    /// 相框的成品就是原图尺寸，源图得按原分辨率解；别的排版的画布最大 1920（2× 时 3840），
+    /// 按 4096 解出来纯属浪费 —— 一张 4096px 的图就是 45MB。
+    static func sourceMaxPixelSize(kind: LayoutKind, options: LayoutOptions) -> Int {
+        if kind == .frame { return LayoutImageLoader.defaultMaxPixelSize }
+        let long = (options.ratio.pixelSize ?? options.canvas).map { max($0.width, $0.height) }
+            ?? layoutAutoCanvasLongEdge
+        let scaled = Int((long * options.canvasScale.multiplier).rounded())
+        // 留一点余量给 cover 裁切。
+        return min(LayoutImageLoader.defaultMaxPixelSize, max(1024, Int(Double(scaled) * 1.15)))
+    }
+
+    /// 读一批素材。`cache` 为 false 时只记尺寸，不留图 ——
+    /// 1:1 批量的成品已经占了内存，源图再留一份就是双份。
+    private func loadSources(
+        for items: [MediaItem],
+        maxPixelSize: Int = LayoutImageLoader.defaultMaxPixelSize,
+        cache: Bool = true
+    ) async -> [(item: MediaItem, image: CGImage)] {
         var loaded = [CGImage?](repeating: nil, count: items.count)
         await withTaskGroup(of: (Int, CGImage?).self) { group in
             for (index, item) in items.enumerated() {
@@ -424,12 +565,14 @@ final class LayoutStudioModel: ObservableObject {
                     continue
                 }
                 group.addTask {
-                    (index, LayoutImageLoader.load(url: item.url))
+                    (index, LayoutImageLoader.load(url: item.url, maxPixelSize: maxPixelSize))
                 }
             }
             for await (index, image) in group {
                 loaded[index] = image
-                if let image, items.indices.contains(index) {
+                guard let image, items.indices.contains(index) else { continue }
+                sourceSizeCache[items[index].id] = CGSize(width: image.width, height: image.height)
+                if cache {
                     sourceCache[items[index].id] = image
                 }
             }

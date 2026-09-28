@@ -193,7 +193,17 @@ public enum FrameToken: String, Sendable, CaseIterable {
 
     /// 解析一段含占位符的文本。**任何一个占位符取不到值就返回 nil** ——
     /// 相框里宁可整行不出现，也不要出现 `{lens_model}` 这种字面量或者半行残缺。
-    public static func resolve(_ content: String, info: FrameInfo) -> String? {
+    /// - Parameter suppressed: 已经在别处表达过的占位符（例如联名标志里已经有机型名），
+    ///   含有它们的整行会被丢掉，免得同一件事写两遍。
+    public static func resolve(
+        _ content: String,
+        info: FrameInfo,
+        suppressed: Set<String> = []
+    ) -> String? {
+        for token in FrameToken.allCases
+        where suppressed.contains(token.rawValue) && content.contains(token.rawValue) {
+            return nil
+        }
         var result = content
         var missing = false
         for token in FrameToken.allCases where result.contains(token.rawValue) {

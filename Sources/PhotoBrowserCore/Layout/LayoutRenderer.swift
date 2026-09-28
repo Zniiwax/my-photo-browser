@@ -78,9 +78,16 @@ public enum LayoutRenderer {
             }
         }
 
-        // 相框文字画在所有图层之上。
+        // 相框：压暗层在照片上，标志和文字再压上去。
+        if let scrim = plan.frameScrim {
+            drawScrim(scrim, canvas: plan.canvasSize, context: context)
+        }
+        for logo in plan.frameLogos {
+            drawFrameLogo(logo, context: context, shadow: plan.frameScrim != nil)
+        }
         for text in plan.frameTexts {
-            drawFrameText(text, context: context)
+            let (placed, shadow) = overlayAdjusted(text, plan: plan, context: context)
+            drawFrameText(placed, context: context, shadow: shadow)
         }
 
         return context.makeImage()
@@ -137,11 +144,175 @@ public enum LayoutRenderer {
 
     // MARK: - 相框文字
 
+    /// 压在图上的文字，颜色由它背后的亮度决定。
+    ///
+    /// 白字压在亮天空上就没了 —— 这一族模板的底色是照片本身，写死颜色必然有一半场合不可读。
+    /// 所以取锚点附近一块的平均亮度：暗底用白字，亮底用深字，再补一层反色的柔影。
+    /// 这一条和参考实现一致。
+    static func overlayAdjusted(
+        _ text: FrameTextPlacement,
+        plan: LayoutPlan,
+        context: CGContext
+    ) -> (FrameTextPlacement, CGColor?) {
+        guard plan.frameScrim != nil else { return (text, nil) }
+
+        let box = CGRect(
+            x: text.anchorPoint.x - plan.canvasSize.width * 0.34 / 2,
+            y: text.anchorPoint.y - text.pointSize * 1.6 / 2,
+            width: plan.canvasSize.width * 0.34,
+            height: text.pointSize * 1.6)
+        let luminance = sampleLuminance(in: box, context: context, canvas: plan.canvasSize)
+        let onDark = luminance < 0.55
+
+        var placed = text
+        placed.color = onDark ? .frameLight : .frameInk
+        let shadow = (onDark ? LayoutColor.black : LayoutColor.white)
+            .cgColor(alpha: 0.38)
+        return (placed, shadow)
+    }
+
+    /// 一块区域的平均亮度（0–1）。取不到像素时返回 0.3，和参考实现的兜底一致。
+    ///
+    /// 位图上下文的内存是「第一行即图像顶部」，和画布坐标（左上原点）同向，
+    /// 所以直接用画布坐标算下标即可，不用管绘制时的翻转变换。
+    static func sampleLuminance(in rect: CGRect, context: CGContext, canvas: CGSize) -> CGFloat {
+        guard let data = context.data,
+              let bytesPerRow = Optional(context.bytesPerRow),
+              bytesPerRow > 0 else { return 0.3 }
+
+        let width = Int(canvas.width)
+        let height = Int(canvas.height)
+        let x0 = max(0, Int(rect.minX.rounded()))
+        let y0 = max(0, Int(rect.minY.rounded()))
+        let x1 = min(width, max(x0 + 1, Int(rect.maxX.rounded())))
+        let y1 = min(height, max(y0 + 1, Int(rect.maxY.rounded())))
+        guard x1 > x0, y1 > y0 else { return 0.3 }
+
+        let buffer = data.assumingMemoryBound(to: UInt8.self)
+        var sum = 0.0
+        var count = 0
+        // 每 4 个像素采一个，和参考实现一致。
+        for y in stride(from: y0, to: y1, by: 2) {
+            let row = y * bytesPerRow
+            for x in stride(from: x0, to: x1, by: 2) {
+                let offset = row + x * 4
+                sum += 0.299 * Double(buffer[offset])
+                    + 0.587 * Double(buffer[offset + 1])
+                    + 0.114 * Double(buffer[offset + 2])
+                count += 1
+            }
+        }
+        guard count > 0 else { return 0.3 }
+        return CGFloat(sum / Double(count) / 255)
+    }
+
+    /// 照片上的渐隐压暗层。「图内叠加」那一族用它保证白字在亮照片上也能读。
+    static func drawScrim(_ scrim: FrameScrim, canvas: CGSize, context: CGContext) {
+        let height = min(canvas.height, scrim.height * canvas.height)
+        guard height >= 1, canvas.width >= 1 else { return }
+
+        let rect: CGRect
+        switch scrim.edge {
+        case .bottom:
+            rect = CGRect(x: 0, y: canvas.height - height, width: canvas.width, height: height)
+        case .top:
+            rect = CGRect(x: 0, y: 0, width: canvas.width, height: height)
+        }
+
+        let from = scrim.color.cgColor(alpha: scrim.fromOpacity)
+        let to = scrim.color.cgColor(alpha: scrim.toOpacity)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let gradient = CGGradient(
+                colorsSpace: space, colors: [from, to] as CFArray, locations: [0, 1])
+        else { return }
+
+        // 起点贴着照片那头（透明），终点贴着画布边缘（压暗）。
+        let start: CGPoint
+        let end: CGPoint
+        switch scrim.edge {
+        case .bottom:
+            start = CGPoint(x: rect.midX, y: rect.minY)
+            end = CGPoint(x: rect.midX, y: rect.maxY)
+        case .top:
+            start = CGPoint(x: rect.midX, y: rect.maxY)
+            end = CGPoint(x: rect.midX, y: rect.minY)
+        }
+
+        context.saveGState()
+        context.clip(to: rect)
+        context.drawLinearGradient(gradient, start: start, end: end, options: [])
+        context.restoreGState()
+    }
+
+    /// 标志图片缓存。同一个资源只读一次；用 NSCache 限制数量，
+    /// 免得宽字标（几千像素宽）把内存占满。
+    private static let logoCache: NSCache<NSString, CGImageBox> = {
+        let cache = NSCache<NSString, CGImageBox>()
+        cache.countLimit = 8
+        return cache
+    }()
+
+    static func logoImage(asset: String) -> CGImage? {
+        if let cached = logoCache.object(forKey: asset as NSString) { return cached.image }
+
+        let directory = "Logos/" + (asset as NSString).deletingLastPathComponent
+        let name = (asset as NSString).lastPathComponent
+        guard let url = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: directory),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+
+        logoCache.setObject(CGImageBox(image), forKey: asset as NSString)
+        return image
+    }
+
+    /// 画一枚品牌标志。
+    ///
+    /// 单色标志在透明度层里用 `sourceIn` 填色 —— 这样一份资源能出黑 / 白 / 品牌色
+    /// 任意一种；锁色的标志（徕卡红点）直接画，保留原色。
+    /// `shadow` 给压在照片上的标志补一层柔影：浅色标志压在亮背景上，没有影子就看不见了。
+    static func drawFrameLogo(
+        _ logo: FrameLogoPlacement,
+        context: CGContext,
+        shadow: Bool = false
+    ) {
+        guard let image = logoImage(asset: logo.asset),
+              logo.rect.width >= 1, logo.rect.height >= 1 else { return }
+
+        context.saveGState()
+        // 绕框心旋转：竖条里的字标要顺着条子立起来。
+        if logo.rotation != 0 {
+            context.translateBy(x: logo.rect.midX, y: logo.rect.midY)
+            context.rotate(by: logo.rotation * .pi / 180)
+            context.translateBy(x: -logo.rect.midX, y: -logo.rect.midY)
+        }
+        if logo.opacity < 1 { context.setAlpha(min(max(logo.opacity, 0), 1)) }
+        if shadow {
+            context.setShadow(
+                offset: .zero, blur: 10,
+                color: LayoutColor.black.cgColor(alpha: 0.45))
+        }
+        if let tint = logo.tint {
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            BlockColorSampler.drawUpright(image, in: logo.rect, context: context)
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(tint.cgColor)
+            context.fill(logo.rect)
+            context.endTransparencyLayer()
+        } else {
+            BlockColorSampler.drawUpright(image, in: logo.rect, context: context)
+        }
+        context.restoreGState()
+    }
+
     /// 画一行相框文字。锚点是基准位置，`align` 决定文字相对锚点怎么放。
-    static func drawFrameText(_ text: FrameTextPlacement, context: CGContext) {
+    static func drawFrameText(
+        _ text: FrameTextPlacement,
+        context: CGContext,
+        shadow: CGColor? = nil
+    ) {
         guard !text.string.isEmpty, text.pointSize > 0 else { return }
 
-        let font = frameFont(role: text.role, size: text.pointSize, bold: text.weight.isBold)
+        let font = frameFont(role: text.role, size: text.pointSize, weight: text.weight)
         // 用 CoreText 的属性键，不走 AppKit 的便利扩展 —— Core 层不依赖 UI 框架。
         var attributes: [CFString: Any] = [
             kCTFontAttributeName: font,
@@ -166,6 +337,11 @@ public enum LayoutRenderer {
         }
 
         context.saveGState()
+        if text.opacity < 1 { context.setAlpha(min(max(text.opacity, 0), 1)) }
+        if let shadow {
+            context.setShadow(
+                offset: .zero, blur: text.pointSize * 0.4, color: shadow)
+        }
         context.translateBy(x: text.anchorPoint.x, y: text.anchorPoint.y)
         if text.rotation != 0 {
             context.rotate(by: text.rotation * .pi / 180)
@@ -179,18 +355,88 @@ public enum LayoutRenderer {
     }
 
     /// 相框字体：模板写角色，这里映射到具体字体 —— 换字体不用改模板。
-    static func frameFont(role: FrameFontRole, size: CGFloat, bold: Bool) -> CTFont {
+    ///
+    /// `grotesk` 用的是随包分发的 **Outfit**（和 AfterFrame 同一款，OFL 许可），
+    /// 逐字重的静态字面：Light / Regular / Medium / SemiBold / Bold。
+    /// 拿不到字体文件时退回系统字体，不至于出不了图。
+    static func frameFont(role: FrameFontRole, size: CGFloat, weight: FrameWeight) -> CTFont {
         switch role {
         case .grotesk:
-            let type: CTFontUIFontType = bold ? .emphasizedSystem : .system
+            if let font = outfitFont(size: size, weight: weight) {
+                return font
+            }
+            let type: CTFontUIFontType = weight.isBold ? .emphasizedSystem : .system
             return CTFontCreateUIFontForLanguage(type, size, nil)
                 ?? CTFontCreateWithName("HelveticaNeue" as CFString, size, nil)
         case .serif:
-            return CTFontCreateWithName((bold ? "Georgia-Bold" : "Georgia") as CFString, size, nil)
+            return CTFontCreateWithName((weight.isBold ? "Georgia-Bold" : "Georgia") as CFString, size, nil)
         case .mono:
-            return CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo") as CFString, size, nil)
+            return CTFontCreateWithName((weight.isBold ? "Menlo-Bold" : "Menlo") as CFString, size, nil)
         case .hand:
             return CTFontCreateWithName("BradleyHandITCTT-Bold" as CFString, size, nil)
         }
+    }
+
+    /// 五个静态字面的文件名，PostScript 名和文件同名。
+    static let outfitFaces: [FrameWeight: String] = [
+        .light: "Outfit-Light",
+        .regular: "Outfit-Regular",
+        .medium: "Outfit-Medium",
+        .semibold: "Outfit-SemiBold",
+        .bold: "Outfit-Bold"
+    ]
+
+    /// 注册随包分发的字体，只做一次（static let 是惰性且线程安全的）。
+    static let outfitRegistered: Bool = {
+        var registered = false
+        for face in outfitFaces.values {
+            guard let url = Bundle.module.url(forResource: face, withExtension: "ttf") else { continue }
+            if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { registered = true }
+        }
+        return registered
+    }()
+
+    /// 取一个具体字重。拿不到就返回 nil，由调用方回退到系统字体。
+    static func outfitFont(size: CGFloat, weight: FrameWeight) -> CTFont? {
+        guard outfitRegistered, let face = outfitFaces[weight] else { return nil }
+        let font = CTFontCreateWithName(face as CFString, size, nil)
+        // 找不到时 CoreText 会静默回退到别的字体，这里确认一下确实是它。
+        let name = CTFontCopyPostScriptName(font) as String
+        return name == face ? font : nil
+    }
+}
+
+extension FrameFontRole {
+    /// 这个角色在这个环境里实际会用的字体（自检 / 诊断用）。
+    ///
+    /// 字体文件缺失时这里会露出回退结果 —— 相框「看着不太对」时第一个该看的就是它。
+    public func resolvedFontName(weight: FrameWeight = .regular) -> String {
+        let font = LayoutRenderer.frameFont(role: self, size: 12, weight: weight)
+        return CTFontCopyPostScriptName(font) as String
+    }
+
+    /// 随包分发的相框字体有没有装上。
+    public static var bundledFontsAvailable: Bool { LayoutRenderer.outfitRegistered }
+
+    /// 量一行字的宽度。用来确认字重 / 字体真的生效了 ——
+    /// 变量字体取不到轴时会静默退回默认实例，光看名字看不出来。
+    public func measuredWidth(
+        _ string: String,
+        size: CGFloat = 100,
+        weight: FrameWeight = .regular
+    ) -> CGFloat {
+        let font = LayoutRenderer.frameFont(role: self, size: size, weight: weight)
+        let attributes: [CFString: Any] = [kCTFontAttributeName: font]
+        guard let attributed = CFAttributedStringCreate(
+                nil, string as CFString, attributes as CFDictionary) else { return 0 }
+        return CGFloat(CTLineGetTypographicBounds(
+            CTLineCreateWithAttributedString(attributed), nil, nil, nil))
+    }
+
+    /// 这个角色实际生效的字体轴坐标。变量字体没吃到轴时这里是空的。
+    public func resolvedVariation(weight: FrameWeight = .regular) -> [String: Double] {
+        let font = LayoutRenderer.frameFont(role: self, size: 12, weight: weight)
+        guard let axes = CTFontCopyVariation(font) as? [String: Any] else { return [:] }
+        return axes.compactMapValues { ($0 as? NSNumber)?.doubleValue }
     }
 }

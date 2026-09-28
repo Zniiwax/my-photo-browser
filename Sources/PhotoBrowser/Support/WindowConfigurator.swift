@@ -2,6 +2,14 @@ import SwiftUI
 import AppKit
 import PhotoBrowserCore
 
+/// 主窗口当前的尺寸。`WindowConfigurator` 每次布局时更新它。
+///
+/// 想拿主窗口尺寸的地方（排版面板算 sheet 大小）不能依赖 `NSApp.keyWindow`：
+/// 构建 sheet 内容时它常常是 nil，或者已经指向 sheet 自己。
+enum MainWindowSize {
+    @MainActor static var current: CGSize?
+}
+
 /// 配置主窗口：原生交通灯按钮 + 记忆窗口尺寸位置。
 struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
@@ -16,6 +24,8 @@ struct WindowConfigurator: NSViewRepresentable {
 
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
+        // 排版面板要按主窗口的大小定 sheet 尺寸 —— 在那儿拿 NSApp.keyWindow 常常是 nil。
+        MainWindowSize.current = window.frame.size
         if window.title != "Photo Browser" {
             window.title = "Photo Browser"
         }

@@ -339,6 +339,8 @@ struct ViewerView: View {
                 state.showNext()
             }
         }
+        // 记下查看器所在的窗口：sheet（排版面板）里的事件不属于它，要放行。
+        monitor.viewerWindow = NSApp.keyWindow ?? NSApp.mainWindow
         monitor.start()
     }
 }

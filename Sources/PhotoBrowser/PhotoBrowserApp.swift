@@ -22,6 +22,11 @@ struct PhotoBrowserApp: App {
                 : FileManager.default.currentDirectoryPath
             LayoutSelfTest.run(folderPath: path)
         }
+        // 相框自检：PhotoBrowser --selftest-frames [文件夹]
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-frames") {
+            let next = CommandLine.arguments.count > index + 1 ? CommandLine.arguments[index + 1] : nil
+            FrameSelfTest.run(folderPath: next?.hasPrefix("-") == true ? nil : next)
+        }
     }
 
     var body: some Scene {

@@ -11,6 +11,8 @@ struct LayoutStudioView: View {
     @State private var isPickerPresented = false
     @State private var isColorPopoverPresented = false
     @Environment(\.dismiss) private var dismiss
+    /// sheet 的尺寸，只在第一次构建时算一次。
+    private let sheetSize = LayoutStudioView.preferredSheetSize()
 
     init(state: AppState, request: LayoutStudioRequest) {
         self.state = state
@@ -33,6 +35,7 @@ struct LayoutStudioView: View {
             }
         }
         .frame(minWidth: 1020, minHeight: 640)
+        .frame(width: sheetSize.width, height: sheetSize.height)
         .onAppear { model.render() }
         .onChange(of: model.options) { _, _ in model.scheduleRender() }
         .sheet(isPresented: $isPickerPresented) {
@@ -41,6 +44,23 @@ struct LayoutStudioView: View {
                 alreadyPicked: Set(model.materials.map(\.id)),
                 onConfirm: { model.addMaterials($0) })
         }
+    }
+
+    /// sheet 的尺寸必须给定，不能让它跟着内容长。
+    ///
+    /// sheet 不给尺寸时，SwiftUI 拿内容的**理想高度**当 sheet 高度；而 `ScrollView` 的理想高度
+    /// 恰恰是它内容的完整高度。右边那列于是变成「比窗口还高的 sheet，下半截被窗口裁掉」——
+    /// ScrollView 以为自己有整块视口（实际只露出一半），滚轮滚它纹丝不动。
+    /// 左栏是 List，有自己的滚动实现，所以只有右边看起来是坏的。
+    static func preferredSheetSize() -> CGSize {
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+        // sheet 挂在主窗口上，比窗口大就会盖住整个窗口、甚至顶出屏幕 —— 所以跟窗口取小。
+        let window = MainWindowSize.current
+        let available = window ?? screen
+        let width = min(max(1020, available.width - 80), 1400)
+        let height = min(max(560, available.height - 90), 1000)
+        DebugLog.log("studio sheet 尺寸 \(width)×\(height)（主窗口 \(window?.width ?? -1)×\(window?.height ?? -1)，屏幕 \(screen.width)×\(screen.height)）")
+        return CGSize(width: width, height: height)
     }
 
     // MARK: - 顶栏
@@ -129,15 +149,20 @@ struct LayoutStudioView: View {
 
     private func materialRow(position: Int, item: MediaItem) -> some View {
         let isPrimary = position == 0 && model.kind.primaryRoleTitle != nil
+        // 1:1 排版（色块 + 单图 / 内缩单图 / 相机相框）「每张各出一张」，
+        // 顺序和主次都没有意义 —— 序号和上下箭头只会占掉本就不够的宽度。
+        let showsOrder = !model.kind.inputRule.perInput
         return HStack(spacing: 8) {
-            Text("\(position + 1)")
-                .font(DS.Text.captionEmphasis)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 12, alignment: .trailing)
+            if showsOrder {
+                Text("\(position + 1)")
+                    .font(DS.Text.captionEmphasis)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, alignment: .trailing)
+            }
 
             StudioThumbnail(url: item.url, maxPixelSize: 128)
-                .frame(width: 40, height: 40)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
@@ -148,7 +173,9 @@ struct LayoutStudioView: View {
                 Text(item.fileName)
                     .font(DS.Text.secondary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    // 从尾巴截：`IMG_2001_exif.jpg` 和 `IMG_1021.jpg` 的区别在开头和中间，
+                    // 中间截断会把两串都变成 `IMG_...jpg`，等于没有文件名。
+                    .truncationMode(.tail)
                 if isPrimary, let role = model.kind.primaryRoleTitle {
                     Text(role)
                         .font(DS.Text.glyph)
@@ -158,24 +185,26 @@ struct LayoutStudioView: View {
 
             Spacer(minLength: 0)
 
-            VStack(spacing: 0) {
-                Button {
-                    model.moveUp(position)
-                } label: {
-                    Image(systemName: "chevron.up").font(DS.Text.glyph)
-                }
-                .buttonStyle(.plain)
-                .disabled(position == 0)
+            if showsOrder {
+                VStack(spacing: 0) {
+                    Button {
+                        model.moveUp(position)
+                    } label: {
+                        Image(systemName: "chevron.up").font(DS.Text.glyph)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(position == 0)
 
-                Button {
-                    model.moveDown(position)
-                } label: {
-                    Image(systemName: "chevron.down").font(DS.Text.glyph)
+                    Button {
+                        model.moveDown(position)
+                    } label: {
+                        Image(systemName: "chevron.down").font(DS.Text.glyph)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(position == model.materials.count - 1)
                 }
-                .buttonStyle(.plain)
-                .disabled(position == model.materials.count - 1)
+                .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.secondary)
 
             Button {
                 model.removeMaterial(item.id)
@@ -466,17 +495,85 @@ struct LayoutStudioView: View {
     /// 相框的专属参数：选模板 + 调留白。
     @ViewBuilder
     private var frameOptions: some View {
-        Picker("相框", selection: Binding(
-            get: { model.options.frameTemplateID ?? FrameTemplate.builtIn.first?.id ?? "" },
-            set: { model.setFrameTemplate($0) })) {
-            ForEach(FrameTemplate.builtIn) { template in
-                Text(template.name).tag(template.id)
+        // 模板有 22 个，光看名字选不出来 —— 每个都带一张用当前照片出的实拍小样。
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            ForEach(FrameTemplate.grouped(), id: \.family) { group in
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text(group.family.title)
+                        .font(DS.Text.captionEmphasis)
+                        .foregroundStyle(.secondary)
+
+                    templateGrid(group.templates)
+                }
             }
         }
-        .labelsHidden()
-        .pickerStyle(.menu)
 
         slider("留白", value: $model.options.frameMarginScale, range: 0.5...1.8, format: percent)
+    }
+
+    /// 两列的模板格。
+    ///
+    /// 这里**刻意不用 LazyVGrid**：它把自己暴露成一个独立的可滚动容器（AX 里就是一个「集合」，
+    /// 还带 ScrollToTop / ScrollToBottom），滚轮在这种格子上会被它吃掉，外面那列参数就滚不动了。
+    /// 一共 22 个格子，本来也不需要懒加载。
+    @ViewBuilder
+    private func templateGrid(_ templates: [FrameTemplate]) -> some View {
+        let columns = 2
+        let rows: [[FrameTemplate]] = stride(from: 0, to: templates.count, by: columns).map {
+            Array(templates[$0..<min($0 + columns, templates.count)])
+        }
+        VStack(spacing: DS.Space.s) {
+            ForEach(rows.indices, id: \.self) { index in
+                HStack(alignment: .top, spacing: DS.Space.s) {
+                    ForEach(rows[index]) { template in
+                        templateCard(template)
+                    }
+                    // 补齐空位，落单的那个格子不会被拉满整行。
+                    ForEach(0..<(columns - rows[index].count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 一个模板：小样 + 名字，选中的加一圈强调色。
+    private func templateCard(_ template: FrameTemplate) -> some View {
+        let selected = model.options.frameTemplateID == template.id
+        return Button {
+            model.setFrameTemplate(template.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Rectangle()
+                    .fill(DS.Surface.card)
+                    .frame(height: 62)
+                    .overlay {
+                        if let image = model.templateThumbnails[template.id] {
+                            Image(decorative: image, scale: 1)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                        }
+                    }
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                            .strokeBorder(
+                                selected ? Color.accentColor : DS.Surface.hairline,
+                                lineWidth: selected ? 2 : 0.5))
+
+                Text(template.name)
+                    .font(DS.Text.caption)
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .help(template.name)
     }
 
     private func percent(_ value: Double) -> String {

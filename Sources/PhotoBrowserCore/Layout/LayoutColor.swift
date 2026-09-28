@@ -40,6 +40,15 @@ public struct LayoutColor: Sendable, Equatable {
             alpha: 1)
     }
 
+    /// 带透明度的版本（相框的渐隐压暗层要用来做渐变）。
+    public func cgColor(alpha: CGFloat) -> CGColor {
+        CGColor(
+            srgbRed: CGFloat(red) / 255,
+            green: CGFloat(green) / 255,
+            blue: CGFloat(blue) / 255,
+            alpha: min(max(alpha, 0), 1))
+    }
+
     public static let black = LayoutColor(red: 0, green: 0, blue: 0)
     public static let white = LayoutColor(red: 255, green: 255, blue: 255)
     /// 胶片条的条缝底色（Python 版 `--bg-color` 默认 `#121212`）。

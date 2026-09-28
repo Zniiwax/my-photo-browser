@@ -20,6 +20,16 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH" "$APP/Contents/MacOS/$APP_NAME"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+
+# SPM 的资源包（相框字体等）要一并搬进 App，否则 Bundle.module 在打包后找不到
+RESOURCE_BUNDLE="$(dirname "$BIN_PATH")/${APP_NAME}_PhotoBrowserCore.bundle"
+if [ -d "$RESOURCE_BUNDLE" ]; then
+    cp -R "$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+    echo "==> 已包含资源包 $(basename "$RESOURCE_BUNDLE")"
+else
+    echo "==> 警告：没找到资源包 $RESOURCE_BUNDLE"
+fi
+
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 else

@@ -4,7 +4,7 @@ import PhotoBrowserCore
 
 /// 无界面自检：`PhotoBrowser --selftest-layout <文件夹>`
 ///
-/// 把 5 个排版各出一张，打印几何与取色，用来和 skill 版的 `compose.py` 对齐。
+/// 把每个排版各出一张，打印几何与取色，用来和 skill 版的 `compose.py` 对齐。
 /// 只读照片、只写临时目录。
 enum LayoutSelfTest {
 
@@ -95,7 +95,9 @@ enum LayoutSelfTest {
         }
 
         print("")
-        print(failures == 0 ? "结果：5 个排版全部出图成功。" : "结果：\(failures) 个排版失败。")
+        print(failures == 0
+            ? "结果：\(LayoutKind.allCases.count) 个排版全部出图成功。"
+            : "结果：\(failures) 个排版失败。")
     }
 
     private static func format(_ value: Double) -> String {

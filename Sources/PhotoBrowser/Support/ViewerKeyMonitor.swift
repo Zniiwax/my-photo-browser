@@ -22,6 +22,8 @@ final class ViewerKeyMonitor {
     var onSwipe: ((Bool) -> Void)?
     /// 鼠标是否停在左右面板上：是的话滚轮交给面板自己处理（滚列表），不再缩放图片。
     var isPointerOverPanel: (() -> Bool)?
+    /// 查看器所在的那个窗口。sheet / 弹窗是**另外的窗口**，它们的事件不该被这里拦下来。
+    weak var viewerWindow: NSWindow?
 
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
@@ -58,6 +60,7 @@ final class ViewerKeyMonitor {
     // MARK: - 键盘
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        guard isViewerEvent(event) else { return false }
         // 系统级组合键交还系统处理。
         if event.modifierFlags.contains(.command) { return false }
 
@@ -95,6 +98,7 @@ final class ViewerKeyMonitor {
     // MARK: - 滚轮 / 触控板
 
     private func handleScroll(_ event: NSEvent) -> Bool {
+        guard isViewerEvent(event) else { return false }
         // 指针在侧栏上时，滚轮应该滚列表，而不是缩放图片。
         if isPointerOverPanel?() == true {
             return false
@@ -128,5 +132,18 @@ final class ViewerKeyMonitor {
         }
 
         return false
+    }
+
+    /// 这个事件是不是发给查看器所在窗口的。
+    ///
+    /// 从大图点进「排版」面板后，查看器还在后面活着，这个监听也还开着 ——
+    /// 之前不判断窗口，双指一划就被当成缩放图片整个吃掉（`return true`），
+    /// 于是面板里的列表一个滚轮事件都收不到，看起来就是「右边滚不动」。
+    /// sheet 是独立窗口，凡是从那儿来的事件一律放行；ESC 也因此能正常关面板而不是关查看器。
+    private func isViewerEvent(_ event: NSEvent) -> Bool {
+        guard let window = event.window else { return true }
+        if window.isSheet { return false }
+        guard let viewerWindow else { return true }
+        return window === viewerWindow
     }
 }

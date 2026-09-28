@@ -98,3 +98,16 @@ extension LayoutOptions.CanvasScale {
         }
     }
 }
+
+extension FrameFamily {
+    var title: String {
+        switch self {
+        case .bar: return "信息条"
+        case .margin: return "留白"
+        case .overlay: return "图内叠加"
+        case .editorial: return "杂志封面"
+        case .dual: return "双标"
+        case .vertical: return "竖排"
+        }
+    }
+}

@@ -52,6 +52,10 @@ public struct LayoutPlan: Sendable, Equatable {
     public let colorSourceLayerIndex: Int?
     /// 相框上的文字。画在所有图层之上。
     public let frameTexts: [FrameTextPlacement]
+    /// 相框上的品牌标志。画在文字之前。
+    public let frameLogos: [FrameLogoPlacement]
+    /// 压在照片上的渐隐层（「图内叠加」那一族用它让白字可读）。
+    public let frameScrim: FrameScrim?
     public let notes: [LayoutNoteKind]
 
     public init(
@@ -65,6 +69,8 @@ public struct LayoutPlan: Sendable, Equatable {
         sourceIndices: [Int] = [],
         colorSourceLayerIndex: Int? = nil,
         frameTexts: [FrameTextPlacement] = [],
+        frameLogos: [FrameLogoPlacement] = [],
+        frameScrim: FrameScrim? = nil,
         notes: [LayoutNoteKind] = []
     ) {
         self.kind = kind
@@ -77,6 +83,8 @@ public struct LayoutPlan: Sendable, Equatable {
         self.sourceIndices = sourceIndices
         self.colorSourceLayerIndex = colorSourceLayerIndex
         self.frameTexts = frameTexts
+        self.frameLogos = frameLogos
+        self.frameScrim = frameScrim
         self.notes = notes
     }
 
