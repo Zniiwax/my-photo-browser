@@ -62,7 +62,8 @@ extension LayoutNoteKind {
     var message: String {
         switch self {
         case .belowRecommended(let selected, let recommended):
-            return "只选了 \(selected) 张，这个排版推荐 \(recommended) 张 —— 会用兜底方案凑。"
+            // 不再说「会用兜底方案凑」：散落拼贴现在按实际张数摆，不会硬凑格子。
+            return "只选了 \(selected) 张，这个排版推荐 \(recommended) 张。"
         case .truncated(let used, let ignored):
             return "只用了前 \(used) 张，另外 \(ignored) 张没用上。"
         case .tilesDerivedFromSinglePhoto:

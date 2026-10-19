@@ -150,6 +150,25 @@ final class LayoutTests: XCTestCase {
 
     // MARK: - 04 三段式
 
+    /// 色带拉到 0 = 不要这条带子，小图条和大图直接相接（中间不留缝、也不留残影）。
+    func testThreeBandZeroBandLeavesNoGap() {
+        var options = LayoutOptions.defaults(for: .threeBand)
+        options.midRatio = 0
+        let images = (0..<4).map { _ in solidImage(width: 1600, height: 1067) }
+        let result = plan(.threeBand, options: options, images: images)
+
+        XCTAssertEqual(result.geometry["mid_h"], 0)
+        XCTAssertEqual(result.geometry["bottom_h"], 1440 - 317, "省下来的高度全给大图")
+        guard case .solid(let bandRect, _) = result.layers[3] else {
+            return XCTFail("第四层应该是色带")
+        }
+        XCTAssertEqual(bandRect.height, 0, "色带高度为 0")
+        guard case .photo(_, let bigRect, _) = result.layers[4] else {
+            return XCTFail("第五层应该是大图")
+        }
+        XCTAssertEqual(bigRect.minY, 317, "大图紧贴小图条下沿，中间没有缝")
+    }
+
     func testThreeBandGeometry() {
         var options = LayoutOptions.defaults(for: .threeBand)
         options.fixedColor = LayoutColor(hex: "#6E7A70")
@@ -244,13 +263,19 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(result.sourceIndices, [1, 2, 3], "底图是第 1 张，小图从第 2 张开始")
     }
 
-    func testScatterTileCountIsClampedToSpecRange() {
+    /// 一格一张照片：张数不够时按实际张数摆，不靠循环复用凑满。
+    func testScatterTileCountIsClampedToAvailablePhotos() {
         var options = LayoutOptions.defaults(for: .scatterCollage)
         options.tiles = 99
         let images = (0..<3).map { _ in solidImage(width: 800, height: 600) }
         let result = plan(.scatterCollage, options: options, images: images)
 
-        XCTAssertEqual(result.geometry["tiles"], 6, "小图数量上限是 6")
+        XCTAssertEqual(result.geometry["tiles"], 2, "3 张 = 底图 + 2 格，不凑到 6")
+        XCTAssertEqual(result.sourceIndices, [1, 2], "两格各用一张，不重复")
+
+        let many = (0..<9).map { _ in solidImage(width: 800, height: 600) }
+        let capped = plan(.scatterCollage, options: options, images: many)
+        XCTAssertEqual(capped.geometry["tiles"], 6, "再多也最多 6 格")
     }
 
     /// 摆放结果的结构不变量。同一 seed 必须完全可复现。
@@ -313,9 +338,9 @@ final class LayoutTests: XCTestCase {
         // 界面的下限是「合理使用的下限」，不是引擎的能力边界。
         XCTAssertEqual(LayoutKind.colorBlockSingle.inputRule.minimum, 1)
         XCTAssertEqual(LayoutKind.insetPhoto.inputRule.minimum, 1)
-        XCTAssertEqual(LayoutKind.scatterCollage.inputRule.minimum, 3, "1 张底图 + 最少 2 张小图")
+        XCTAssertEqual(LayoutKind.scatterCollage.inputRule.minimum, 2, "1 张底图 + 最少 1 张小图")
         XCTAssertEqual(LayoutKind.threeBand.inputRule.minimum, 4, "1 张大图 + 正好 3 张小图条")
-        XCTAssertEqual(LayoutKind.filmstrip.inputRule.minimum, 3)
+        XCTAssertEqual(LayoutKind.filmstrip.inputRule.minimum, 2, "2 张起；不够条数时循环复用")
 
         XCTAssertEqual(LayoutKind.scatterCollage.inputRule.maximum, 7)
         XCTAssertEqual(LayoutKind.threeBand.inputRule.maximum, 4)
@@ -324,10 +349,15 @@ final class LayoutTests: XCTestCase {
     func testShortfallAndSelectability() {
         let collage = LayoutKind.scatterCollage.inputRule
         XCTAssertFalse(collage.canSelect(count: 1))
-        XCTAssertFalse(collage.canSelect(count: 2))
+        XCTAssertTrue(collage.canSelect(count: 2), "底图 + 1 张小图就能排")
         XCTAssertTrue(collage.canSelect(count: 3))
-        XCTAssertEqual(collage.shortfall(count: 1), 2)
+        XCTAssertEqual(collage.shortfall(count: 1), 1)
         XCTAssertEqual(collage.shortfall(count: 3), 0)
+
+        let filmstrip = LayoutKind.filmstrip.inputRule
+        XCTAssertFalse(filmstrip.canSelect(count: 1))
+        XCTAssertTrue(filmstrip.canSelect(count: 2))
+        XCTAssertEqual(filmstrip.shortfall(count: 1), 1)
 
         // 1:1 排版选一张就够。
         XCTAssertTrue(LayoutKind.colorBlockSingle.inputRule.canSelect(count: 1))
@@ -408,6 +438,18 @@ final class LayoutTests: XCTestCase {
             name: "色块 + 单图", date: date, index: 3,
             timeZone: TimeZone(identifier: "Asia/Shanghai")!)
         XCTAssertEqual(indexed, "1970-01-01 080000 色块 + 单图-3.png")
+
+        // 1:1 批量：带上源图名（去掉扩展名），不再用序号 —— 序号看不出是哪张照片。
+        let sourced = ExportNaming.fileName(
+            name: "色块 + 单图", date: date, sourceName: "IMG_3705.JPG",
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(sourced, "1970-01-01 080000 色块 + 单图 IMG_3705.png")
+
+        // 源图名里的非法字符也要清掉。
+        let messy = ExportNaming.fileName(
+            name: "相框", date: date, sourceName: "a/b:C.png",
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(messy, "1970-01-01 080000 相框 a-b-C.png")
 
         XCTAssertEqual(ExportNaming.sanitize("a/b:c"), "a-b-c")
         XCTAssertEqual(ExportNaming.sanitize("   "), "排版")

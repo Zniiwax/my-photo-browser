@@ -91,6 +91,7 @@ struct GalleryView: View {
                                                 isSelected: state.selectedIDs.contains(cell.item.id),
                                                 onDelete: { state.moveToTrash([cell.item.id]) },
                                                 onReveal: { state.revealInFinder(cell.item.url) },
+                                                onFindSimilar: { state.findSimilar(to: cell.item) },
                                                 onToggleSelection: { state.toggleSelection(cell.item.id) },
                                                 rating: state.rating(for: cell.item.id),
                                                 flag: state.flag(for: cell.item.id))

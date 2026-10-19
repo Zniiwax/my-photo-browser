@@ -9,6 +9,7 @@ struct PhotoCell: View {
     var isSelected: Bool = false
     var onDelete: () -> Void = {}
     var onReveal: () -> Void = {}
+    var onFindSimilar: () -> Void = {}
     var onToggleSelection: () -> Void = {}
     /// 评分与旗标（0 / .none = 还没标）。挑片时用它一眼看出标过的。
     var rating: Int = 0
@@ -86,6 +87,8 @@ struct PhotoCell: View {
             await load()
         }
         .contextMenu {
+            Button("找相似…") { onFindSimilar() }
+            Divider()
             Button("在访达中显示") { onReveal() }
             Divider()
             Button("移到废纸篓") { onDelete() }

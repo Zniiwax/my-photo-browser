@@ -44,17 +44,19 @@ public enum LayoutExporter {
     /// - Parameters:
     ///   - name: 排版名（中文），只用于文件名。
     ///   - index: 批量出图时的序号，从 1 开始；单张传 nil 不加序号。
+    ///   - sourceName: 成品的源图文件名（1:1 排版批量时用，替代序号）。
     @discardableResult
     public static func write(
         _ image: CGImage,
         into directory: URL,
         name: String,
+        sourceName: String? = nil,
         index: Int? = nil,
         date: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> URL {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        let base = ExportNaming.fileName(name: name, date: date, index: index)
+        let base = ExportNaming.fileName(name: name, date: date, sourceName: sourceName, index: index)
         let target = ExportNaming.uniqueURL(in: directory, fileName: base, fileManager: fileManager)
         return try writePNG(image, to: target)
     }
@@ -74,9 +76,14 @@ public enum LayoutExportError: Error, LocalizedError {
 public enum ExportNaming {
 
     /// 文件名格式：`2026-09-27 143022 散落拼贴.png`（批量时带 `-1`…）。
+    ///
+    /// `sourceName` 是这批成品各自的源图文件名。1:1 排版（一张进一张出）批量导出时
+    /// **优先用它**替代 `-1`、`-2` 那种序号 —— 「时间 + 排版名 + -3」根本看不出这第 3 张
+    /// 是哪张照片出的；带上源图名一眼就能对上。同名时 `uniqueURL` 仍会兜底加 `-2`。
     public static func fileName(
         name: String,
         date: Date,
+        sourceName: String? = nil,
         index: Int? = nil,
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
@@ -86,8 +93,15 @@ public enum ExportNaming {
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HHmmss"
         let stamp = formatter.string(from: date)
+        let source = sourceName.map { " " + sanitize(stem(of: $0)) } ?? ""
         let suffix = index.map { "-\($0)" } ?? ""
-        return "\(stamp) \(sanitize(name))\(suffix).png"
+        return "\(stamp) \(sanitize(name))\(source)\(suffix).png"
+    }
+
+    /// 去掉扩展名 —— 文件名已经在前面带了格式信息，`IMG_1234.JPG` 里的 `.JPG` 只是噪音。
+    static func stem(of fileName: String) -> String {
+        let trimmed = (fileName as NSString).deletingPathExtension
+        return trimmed.isEmpty ? fileName : trimmed
     }
 
     /// 同名时依次试 `-2`、`-3`…，不覆盖已有的成品。

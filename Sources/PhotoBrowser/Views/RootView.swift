@@ -47,6 +47,9 @@ struct RootView: View {
         .sheet(item: $state.layoutStudio) { request in
             LayoutStudioView(state: state, request: request)
         }
+        .sheet(item: $state.aiStudio) { request in
+            AIStudioView(state: state, request: request)
+        }
     }
 
     /// 网格键盘接线。
@@ -59,6 +62,8 @@ struct RootView: View {
             return state.phase == .gallery
                 && state.currentViewerItem == nil
                 && state.layoutStudio == nil
+                && state.aiStudio == nil
+                && state.isLayoutPickerPresented == false
                 && state.displayItems.isEmpty == false
         }
         gridKeys.columnCount = { [weak state] in state?.gridColumnCount ?? 1 }
@@ -69,7 +74,8 @@ struct RootView: View {
             state.openViewer(itemID: id)
         }
         gridKeys.onCancel = { [weak state] in
-            state?.clearSelection()
+            // ESC 的统一出口：先退出「找相似」，再退出选中。
+            state?.cancelCurrentContext()
         }
         gridKeys.onRate = { [weak state] value in state?.setRating(value) }
         gridKeys.onFlag = { [weak state] flag in state?.setFlag(flag) }
@@ -144,15 +150,34 @@ struct RootView: View {
                 message: "这个文件夹里有 \(state.hiddenVideoCount) 个视频，当前被「显示视频」开关挡住了。",
                 primaryTitle: "显示视频",
                 primaryAction: { state.showVideos = true })
+        } else if let reason = state.emptyReasonFromFilters {
+            // 空不是因为这个文件夹里没有东西，而是被主题 / 找相似 / 旗标筛掉了。
+            // 这时候文案不能甩锅给文件夹（路径为空时还会打出一个空的「」），
+            // 出口也不能只清文件夹范围 —— 那是个点了没反应的死路。
+            MessageStateView(
+                state: state,
+                symbol: "line.3.horizontal.decrease.circle",
+                title: "当前筛选下没有照片",
+                message: reason,
+                primaryTitle: "清除筛选",
+                primaryAction: { state.clearAllScoping() })
         } else {
             MessageStateView(
                 state: state,
                 symbol: "photo.on.rectangle",
                 title: "这个文件夹里没有素材",
-                message: "「\(state.selectedPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")」下面暂时没有照片或视频。",
+                message: folderEmptyMessage,
                 primaryTitle: "回到全部素材",
-                primaryAction: { state.selectPath(nil) })
+                primaryAction: { state.clearAllScoping() })
         }
+    }
+
+    /// 真的什么都没有时那句话。路径为空时不能说「「」下面没有素材」。
+    private var folderEmptyMessage: String {
+        guard let path = state.selectedPath else {
+            return "当前工作区里暂时没有照片或视频。"
+        }
+        return "「\(URL(fileURLWithPath: path).lastPathComponent)」下面暂时没有照片或视频。"
     }
 
     /// 没搜到时给一句有用的：是没分析过，还是真没有。

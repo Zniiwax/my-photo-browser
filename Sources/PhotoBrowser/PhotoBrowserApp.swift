@@ -38,6 +38,13 @@ struct PhotoBrowserApp: App {
             StickerSelfTest.run(
                 stickerPath: sticker, folderPath: folder?.hasPrefix("-") == true ? nil : folder)
         }
+        // 连拍阈值校准：PhotoBrowser --selftest-burst <文件夹>
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-burst") {
+            let path = CommandLine.arguments.count > index + 1
+                ? CommandLine.arguments[index + 1]
+                : FileManager.default.currentDirectoryPath
+            BurstSelfTest.run(folderPath: path)
+        }
     }
 
     var body: some Scene {
@@ -72,6 +79,12 @@ struct AppCommands: Commands {
             Button("搜索") { state.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(state.allItems.isEmpty)
+
+            Divider()
+
+            Button("AI 编辑") { state.openAIStudio() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!state.hasSelection)
         }
         CommandGroup(after: .toolbar) {
             Toggle("工作区栏", isOn: Binding(

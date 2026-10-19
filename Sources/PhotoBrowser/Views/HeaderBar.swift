@@ -5,7 +5,6 @@ import PhotoBrowserCore
 struct HeaderBar: View {
     @ObservedObject var state: AppState
     @State private var isHoveringTitle = false
-    @State private var isLayoutPickerPresented = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -49,6 +48,10 @@ struct HeaderBar: View {
             }
             .buttonStyle(.plain)
             .help(state.showInspector ? "收起信息栏（⌘⌥I）" : "显示信息栏（⌘⌥I）")
+
+            if !state.roots.isEmpty {
+                aiEditButton
+            }
 
             if !state.roots.isEmpty {
                 layoutMenu
@@ -164,7 +167,7 @@ struct HeaderBar: View {
     /// 常驻的排版入口。没选中照片时置灰 —— 用提示说明怎么开始选。
     private var layoutMenu: some View {
         Button {
-            isLayoutPickerPresented = true
+            state.isLayoutPickerPresented = true
         } label: {
             Label("排版", systemImage: "square.grid.2x2")
                 .font(DS.Text.primary)
@@ -174,12 +177,30 @@ struct HeaderBar: View {
         .help(state.hasSelection
               ? "把选中的 \(state.selectionCount) 张排成一张版式图"
               : "先选中照片：单击缩略图就是选中，⌘ 点击加选，⇧ 点击连选")
-        .popover(isPresented: $isLayoutPickerPresented, arrowEdge: .bottom) {
+        .popover(isPresented: $state.isLayoutPickerPresented, arrowEdge: .bottom) {
             LayoutPickerList(availableCount: state.selectionCount) { kind in
-                isLayoutPickerPresented = false
+                state.isLayoutPickerPresented = false
                 state.openLayoutStudio(kind: kind)
             }
         }
+    }
+
+    /// AI 编辑。和「排版」并排：都是「选中之后能做什么」，只是出的东西不一样。
+    ///
+    /// 这里直接进工作台，不像排版那样先弹一层挑排版 —— 玩法列表本来就是工作台右栏的
+    /// 主要内容，再在前面加一层选择器属于多一道门。
+    private var aiEditButton: some View {
+        Button {
+            state.openAIStudio()
+        } label: {
+            Label("AI 编辑", systemImage: "wand.and.stars")
+                .font(DS.Text.primary)
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.hasSelection)
+        .help(state.hasSelection
+              ? "用 AI 改选中的 \(state.selectionCount) 张，逐张处理"
+              : "先选中照片：单击缩略图就是选中，⌘ 点击加选，⇧ 点击连选")
     }
 
     /// 标题区：App 名或当前文件夹名 + 数量副标题。
@@ -274,6 +295,11 @@ struct HeaderBar: View {
             if state.isSearching {
                 parts.append("搜到 \(state.displayItems.count) 张")
             }
+            // 主题 / 找相似 / 评分旗标：合并成一句，而且报**筛完之后**的真实张数。
+            // 分开写会出现「主题 230 张 · 最像的 40 张」但网格里 0 张这种自相矛盾的读数。
+            if let summary = state.filterSummaryText {
+                parts.append(summary)
+            }
         }
         return parts.joined(separator: " · ")
     }
@@ -291,6 +317,18 @@ struct HeaderBar: View {
             用本机 Vision 认一遍照片内容，之后就能按「日落 / 花 / 月亮」搜（离线，不联网）。
             加了新文件夹会自动跑；已经分析过的不重算。
             """)
+
+            if state.isFindingSimilar {
+                Button("退出「找相似」") { state.clearSimilar() }
+                    .help("网格回到当前文件夹的全部照片")
+            }
+
+            Button("找连拍重复…") { state.findBurstDuplicates() }
+                .disabled(state.allItems.count < 2)
+                .help("""
+                按「拍摄时间相邻 + 画面几乎一样」分组，把每组里非首选的标成「淘汰」。
+                只打旗标，不删文件 —— 复核完可以自己清掉或移进废纸篓。
+                """)
 
             Divider()
 
@@ -328,6 +366,10 @@ struct HeaderBar: View {
             Toggle("只看保留", isOn: Binding(
                 get: { state.filter.flag == .pick },
                 set: { state.filter.flag = $0 ? .pick : nil }))
+
+            Toggle("只看淘汰", isOn: Binding(
+                get: { state.filter.flag == .reject },
+                set: { state.filter.flag = $0 ? .reject : nil }))
 
             Toggle("隐藏淘汰", isOn: Binding(
                 get: { !state.filter.includeRejected },

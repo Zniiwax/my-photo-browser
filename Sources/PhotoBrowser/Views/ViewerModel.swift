@@ -21,6 +21,10 @@ final class ViewerModel: ObservableObject {
     @Published var zoom: CGFloat = 1
     @Published var offset: CGSize = .zero
     @Published var showControls = true
+    /// 顶栏「排版」浮层是否开着。放在 model 上而不是 View 的 `@State`：
+    /// 键盘监听器要读它，而 popover 不抢键盘焦点，按键照样发到主窗口 ——
+    /// 不挡住的话，空格会在浮层后面把查看器关掉。
+    @Published var isLayoutPickerPresented = false
 
     private var imagePixelSize: CGSize = .zero
     private var viewportSize: CGSize = .zero

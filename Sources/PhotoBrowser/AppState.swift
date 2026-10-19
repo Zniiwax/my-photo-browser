@@ -4,6 +4,16 @@ import Combine
 import UniformTypeIdentifiers
 import PhotoBrowserCore
 
+/// 一张照片这一轮分类的结果。
+///
+/// 「分类成功但一个标签都没过门槛」必须和「没跑成功」分开数：前者已经分析过了，
+/// 不该再进队列；后者下次要重试。
+private enum PhotoAnalysisOutcome: Sendable {
+    case labeled
+    case unlabeled
+    case failed
+}
+
 /// 轻提示（错误 / 状态说明），自动消失。
 struct Banner: Identifiable, Equatable {
     let id: UUID
@@ -187,6 +197,8 @@ final class AppState: ObservableObject {
         analysisTask = Task { [weak self] in
             var done = 0
             var labeled = 0
+            var unlabeled = 0
+            var failed = 0
             // 一次 4 张：分类是 CPU/GPU 活，串行跑浪费机器（10 万张会是 70 分钟 vs 20 分钟），
             // 但也不宜再高 —— 太高反而互相抢内存带宽，收益递减。
             let chunkSize = 4
@@ -197,21 +209,34 @@ final class AppState: ObservableObject {
                 let chunk = Array(pending[start..<min(start + chunkSize, pending.count)])
 
                 // 分类 + 入库都在后台线程做完，主线程只拿回一个数字。
-                let written = await withTaskGroup(of: Bool.self) { group -> Int in
+                let outcome = await withTaskGroup(
+                    of: PhotoAnalysisOutcome.self
+                ) { group -> (labeled: Int, unlabeled: Int, failed: Int) in
                     for item in chunk {
                         group.addTask(priority: .utility) {
-                            guard let result = PhotoClassifier.classify(url: item.url) else { return false }
+                            guard let result = PhotoClassifier.classify(url: item.url) else {
+                                return .failed
+                            }
                             try? catalog.setLabels(
                                 result.labels, feature: result.feature, for: item.id)
-                            return true
+                            // 空标签也是「分析过了」：库里 model_id 写了，下次不会再排队。
+                            return result.labels.isEmpty ? .unlabeled : .labeled
                         }
                     }
-                    var count = 0
-                    for await wrote in group where wrote { count += 1 }
-                    return count
+                    var counts = (labeled: 0, unlabeled: 0, failed: 0)
+                    for await result in group {
+                        switch result {
+                        case .labeled: counts.labeled += 1
+                        case .unlabeled: counts.unlabeled += 1
+                        case .failed: counts.failed += 1
+                        }
+                    }
+                    return counts
                 }
 
-                labeled += written
+                labeled += outcome.labeled
+                unlabeled += outcome.unlabeled
+                failed += outcome.failed
                 done += chunk.count
                 start += chunkSize
                 self?.analysisProgress = (done, pending.count)
@@ -220,17 +245,348 @@ final class AppState: ObservableObject {
             guard let self else { return }
             self.analysisTask = nil
             self.analysisProgress = nil
+            // 分析刚写了一批标签：主题数字要重算（置脏，下一次重建显示时算）。
+            self.themesNeedRefresh = true
             self.rebuildDisplay(applySort: true)
             let cancelled = Task.isCancelled
-            DebugLog.log("分析结束：处理 \(done) 张，写入 \(labeled) 张")
+            DebugLog.log("分析结束：处理 \(done) 张，可搜索 \(labeled) 张，"
+                + "没认出 \(unlabeled) 张，失败 \(failed) 张")
             self.showBanner(cancelled
                 ? "已停止分析（分析了 \(done) 张）。"
-                : "分析完成：\(labeled) 张照片已可按内容搜索（视频暂不参与）。")
+                : self.analysisSummary(
+                    labeled: labeled, unlabeled: unlabeled, failed: failed))
         }
+    }
+
+    /// 分析结束那句提示：**本次**做了什么，加上**累计**已分析多少张。
+    ///
+    /// 只说「N 张已可按内容搜索」会误导：分类成功但一个标签都没过门槛的那些，
+    /// 也会被算进 N 里，用户搜不到就会怀疑根本没分析。
+    private func analysisSummary(labeled: Int, unlabeled: Int, failed: Int) -> String {
+        let analyzed = catalog?.pathsAnalyzed() ?? []
+        let searchable = catalog?.pathsWithLabels() ?? []
+        let stills = allItems.filter { !$0.kind.isVideo }
+        let analyzedCount = stills.filter { analyzed.contains($0.id) }.count
+        let searchableCount = stills.filter { searchable.contains($0.id) }.count
+
+        let thisRun: String
+        if labeled == 0, unlabeled > 0 {
+            thisRun = "本次 \(unlabeled) 张都没认出内容"
+        } else if unlabeled > 0 {
+            thisRun = "本次 \(labeled) 张可搜索、\(unlabeled) 张没认出内容"
+        } else {
+            thisRun = "本次 \(labeled) 张可搜索"
+        }
+
+        var text = "分析完成：\(thisRun) · "
+            + "已分析 \(analyzedCount)/\(stills.count) 张，\(searchableCount) 张可搜索"
+        if failed > 0 {
+            text += "（\(failed) 张读取失败，下次重试）"
+        }
+        return text
     }
 
     func cancelAnalysis() {
         analysisTask?.cancel()
+    }
+
+    // MARK: - 主题（按内容分类的浏览入口）
+
+    /// 侧栏主题那一排数字。空 = 还没算过。
+    @Published private(set) var themeCounts: [String: Int] = [:]
+    /// 当前选中的主题。和文件夹是**两个维度**：文件夹是「在哪」，主题是「是什么」，可以叠加。
+    @Published private(set) var selectedThemeID: String?
+
+    /// 库内容变了就置脏，下一次重建显示时顺手重算主题数字。
+    ///
+    /// 为什么不直接在 `rebuildDisplay` 里算：那是 10 条 `COUNT`，
+    /// 而扫描期间每读进一批都会触发一次重建 —— 挂在热路径上是白烧 CPU。
+    private var themesNeedRefresh = false
+
+    var selectedTheme: PhotoTheme? { PhotoThemeLibrary.theme(id: selectedThemeID) }
+
+    /// 一条主题数据都没有（还没分析过 / 分析还没跑完第一批）。
+    var hasNoThemeData: Bool {
+        themeCounts.isEmpty || themeCounts.values.allSatisfy { $0 == 0 }
+    }
+
+    /// 主题区是不是展开的。nil = 用户没动过。
+    ///
+    /// **必须是 `@Published`**：这一格只写进 `persistence`（UserDefaults），
+    /// 而 UserDefaults 不是 ObservableObject —— 只写它，SwiftUI 收不到通知，
+    /// 表现就是「点了标题没反应」，等别的原因触发重绘时才突然变成新状态。
+    @Published private(set) var themeSectionExpanded: Bool?
+
+    /// 默认展开：折叠是用户主动做的事，不该由"数据算出来了没有"替他决定 ——
+    /// 那样启动时收起、扫完分析完自己弹开，看着像界面在乱动。
+    var isThemeSectionExpanded: Bool { themeSectionExpanded ?? true }
+
+    func toggleThemeSection() {
+        let next = !isThemeSectionExpanded
+        themeSectionExpanded = next        // 触发重绘
+        persistence.themesExpanded = next  // 重启后还在
+    }
+
+    /// 选中一个主题；再点同一个 = 取消。
+    func selectTheme(_ id: String?) {
+        selectedThemeID = (selectedThemeID == id) ? nil : id
+        rebuildDisplay(applySort: true)
+    }
+
+    func clearTheme() {
+        guard selectedThemeID != nil else { return }
+        selectedThemeID = nil
+        rebuildDisplay(applySort: true)
+    }
+
+    // MARK: - 找相似（以图搜图）
+
+    /// 以哪一张为锚点在找相似。nil = 没在找。
+    @Published private(set) var similarAnchor: MediaItem?
+    /// 命中的路径（**含锚点自己** —— 它距离为 0，用户对照着看方便）。
+    @Published private(set) var similarMatchIDs: Set<String> = []
+    /// 这次实际比了多少张（库里有特征值的）。
+    @Published private(set) var similarComparedCount = 0
+
+    var isFindingSimilar: Bool { similarAnchor != nil }
+
+    /// 结果里除锚点自己之外的张数。
+    var similarOtherCount: Int { max(similarMatchIDs.count - 1, 0) }
+
+    /// 取前多少张。
+    ///
+    /// 不设绝对距离阈值：距离的绝对值跨图不可比（细节丰富的照片和谁都"不太像"），
+    /// 排序才稳。所以这里给的是"最像的 N 张"，界面上也照这个说。
+    static let similarLimit = 40
+
+    /// 以某一张为锚点找相似的。
+    func findSimilar(to item: MediaItem) {
+        guard let catalog else { return }
+        let stills = allItems.filter { !$0.kind.isVideo }
+        let anchorID = item.id
+
+        Task { [weak self] in
+            // 读特征值是 DB + 解码的活，放后台；一张 768 维 float16 只有 1.5KB，
+            // 八百张也就 1MB 出头，一次全捞出来比来比去最快。
+            let features = await Task.detached(priority: .userInitiated) {
+                catalog.features(for: stills.map(\.id))
+            }.value
+
+            guard let anchor = features[anchorID] else {
+                await MainActor.run {
+                    self?.showBanner("这张还没有特征值 —— 先在「更多」里跑一遍内容分析（离线）。")
+                }
+                return
+            }
+            let hits = SimilaritySearch.nearest(to: anchor, among: features, limit: Self.similarLimit)
+
+            await MainActor.run {
+                guard let self else { return }
+                self.similarAnchor = item
+                self.similarMatchIDs = Set(hits.map(\.path))
+                self.similarComparedCount = features.count
+                self.rebuildDisplay(applySort: true)
+            }
+        }
+    }
+
+    func clearSimilar() {
+        guard isFindingSimilar else { return }
+        similarAnchor = nil
+        similarMatchIDs = []
+        similarComparedCount = 0
+        rebuildDisplay(applySort: true)
+    }
+
+    /// 当前叠着的**筛选条件**（人能看懂的名字）。主题 / 找相似 / 评分 / 旗标。
+    ///
+    /// 文件夹范围不在这里 —— 它是「在哪」，和这些「是什么」的条件是两个维度。
+    private var activeFilterTitles: [String] {
+        var active: [String] = []
+        if let theme = selectedTheme { active.append("主题「\(theme.title)」") }
+        if let anchor = similarAnchor { active.append("与「\(anchor.fileName)」最像") }
+        if filter.minimumRating > 0 { active.append("最低 \(filter.minimumRating) 星") }
+        if filter.flag == .pick { active.append("只看保留") }
+        if filter.flag == .reject { active.append("只看淘汰") }
+        if !filter.includeRejected { active.append("隐藏淘汰") }
+        return active
+    }
+
+    /// 顶栏那句筛选说明。报的是**筛完之后**的真实张数。
+    ///
+    /// 分开写成「主题 230 张 · 最像的 40 张」会出现自相矛盾的读数：
+    /// 两个条件叠起来交集可能是 0，而屏幕上还写着 230 和 40。
+    var filterSummaryText: String? {
+        let active = activeFilterTitles
+        guard !active.isEmpty else { return nil }
+        let compared = isFindingSimilar ? "（比了 \(similarComparedCount) 张）" : ""
+        return active.joined(separator: " ＋ ") + compared + "：\(displayItems.count) 张"
+    }
+
+    /// 网格空着、但**不是**「这里真没有素材」时，说清是被什么挡住的。
+    /// 空状态页面靠它把话说对 —— 用户需要知道清哪个条件能救回来。
+    var emptyReasonFromFilters: String? {
+        let active = activeFilterTitles
+        guard !active.isEmpty else { return nil }
+        let scope = selectedPath.map { "「\(URL(fileURLWithPath: $0).lastPathComponent)」" } ?? "全部素材"
+        return "\(scope)里，\(active.joined(separator: " ＋ ")) 叠在一起之后没有照片。"
+    }
+
+    /// 一键回到「什么都不筛」。
+    ///
+    /// 空的网格里那个按钮**必须真能把照片找回来**。只清文件夹范围是不够的：
+    /// 路径本来就是 nil 时 `selectPath(nil)` 会早退，点了等于没点 ——
+    /// 这正是「点回到全部素材没反应」的成因。主题、找相似、评分 / 旗标筛选都要一起清。
+    func clearAllScoping() {
+        selectedPath = nil
+        selectedThemeID = nil
+        similarAnchor = nil
+        similarMatchIDs = []
+        similarComparedCount = 0
+        filter = .none
+        persistWorkspace()
+        rebuildDisplay(applySort: true)
+        pruneSelectionToDisplay()
+    }
+
+    /// ESC 的统一出口：先退出「找相似」，再退出选中。
+    func cancelCurrentContext() {
+        if isFindingSimilar {
+            clearSimilar()
+        } else {
+            clearSelection()
+        }
+    }
+
+    // MARK: - 连拍去重
+
+    /// 找一遍连拍重复：把每组里**非首选**的那几张标成「淘汰」。
+    ///
+    /// 为什么是打旗标而不是删文件：旗标可撤销、网格里一眼看得见、
+    /// 「隐藏淘汰」这个开关立刻就能用上 —— 而删文件是不可逆的，
+    /// 不该交给一个启发式算法代劳。挑"留哪张"的顺序也是确定的
+    /// （评分 → 拍得最早），没有评分时**不假装能判断哪张更好**。
+    func findBurstDuplicates() {
+        guard let catalog else { return }
+        let stills = allItems.filter { !$0.kind.isVideo }
+        guard stills.count >= 2 else {
+            showBanner("照片太少，没什么可比的。")
+            return
+        }
+        let paths = stills.map(\.id)
+
+        Task { [weak self] in
+            // 特征值 + 星级都要读库，放后台算。
+            let (features, ratings) = await Task.detached(priority: .userInitiated) {
+                () -> ([String: [Float]], [String: Int]) in
+                let features = catalog.features(for: paths)
+                let records = catalog.records(for: paths)
+                var ratings: [String: Int] = [:]
+                for (path, record) in records where record.rating > 0 {
+                    ratings[path] = record.rating
+                }
+                return (features, ratings)
+            }.value
+
+            let groups = BurstDetector.groups(
+                among: stills, features: features, ratings: ratings)
+            let marked = groups.flatMap(\.others).map(\.id)
+
+            await MainActor.run {
+                guard let self else { return }
+                guard !features.isEmpty else {
+                    self.showBanner("还没有特征值 —— 先在「更多」里跑一遍内容分析（离线）。")
+                    return
+                }
+                guard !marked.isEmpty else {
+                    self.showBanner("没找到连拍重复（比了 \(features.count) 张）。")
+                    return
+                }
+                self.applyRecordChange(to: marked) { $0.flag = .reject }
+                self.showBanner(
+                    "找到 \(groups.count) 组连拍，把每组里非首选的 \(marked.count) 张标成了「淘汰」。"
+                    + "按「评分 → 拍得最早」挑的；在「更多 → 只看淘汰」里复核，清旗标即可撤销。",
+                    actionTitle: "只看这些",
+                    duration: 10,
+                    action: { [weak self] in self?.showOnlyRejected() })
+            }
+        }
+    }
+
+    /// 只看「淘汰」的那些 —— 复核连拍去重结果用。
+    func showOnlyRejected() {
+        filter = CatalogFilter(
+            minimumRating: filter.minimumRating,
+            flag: .reject,
+            includeRejected: true)
+    }
+
+    // MARK: - 索引库对账（改名 / 移动 / 删除）
+
+    /// 扫描结束后把索引库和磁盘对一遍：
+    ///
+    /// 1. 给还没有指纹的老记录补上（一次性，之后只处理新增的）；
+    /// 2. **认回**改过名 / 挪过窝的照片 —— 新路径库里没见过，但指纹能对上老记录，
+    ///    就把那一条搬过去，评分 / 旗标 / 标签 / 特征值全部跟着走；
+    /// 3. 清掉文件确实不在的记录（只清当前根目录底下的）。
+    ///
+    /// **顺序不能反**：先清的话，改名留下的那条老记录会在"认回"之前就被删掉。
+    private func reconcileCatalog() {
+        guard let catalog else { return }
+        let items = allItems
+        let rootPaths = roots.map(\.url.path)
+
+        Task { [weak self] in
+            let outcome = await Task.detached(priority: .utility) {
+                () -> (adopted: Int, pruned: Int, seeded: Int) in
+                var adopted = 0
+                var seeded = 0
+
+                // 1. 补指纹。第一次跑（老库一条都没有）会多花点时间，
+                //    所以一轮最多补这么多，剩下的下一轮继续 —— 别让后台任务一口气吃几分钟 I/O。
+                for path in catalog.pathsMissingFingerprint(limit: 5000) {
+                    guard let fingerprint = MediaFingerprint.compute(for: URL(fileURLWithPath: path))
+                    else { continue }
+                    try? catalog.storeFingerprint(fingerprint, for: path)
+                    seeded += 1
+                }
+
+                // 2. 认回。只看"扫描到但库里没有"的那些，所以重扫一万张老照片几乎零成本。
+                let known = catalog.allPaths()
+                for item in items where !known.contains(item.id) {
+                    guard let fingerprint = MediaFingerprint.compute(for: item.url) else { continue }
+                    if (try? catalog.adopt(path: item.id, fingerprint: fingerprint)) == true {
+                        adopted += 1
+                    }
+                }
+
+                // 3. 清孤儿（放在最后，别把还没认回的老记录先删了）。
+                let pruned = catalog.pruneMissingPaths(under: rootPaths)
+                return (adopted, pruned, seeded)
+            }.value
+
+            await MainActor.run {
+                guard let self else { return }
+                if outcome.adopted > 0 {
+                    self.showBanner("有 \(outcome.adopted) 张照片改了名或换了位置 —— 评分和标签已经跟过去了。")
+                }
+                if outcome.seeded > 0 || outcome.adopted > 0 || outcome.pruned > 0 {
+                    DebugLog.log("索引对账：补指纹 \(outcome.seeded) 条，认回 \(outcome.adopted) 条，清理 \(outcome.pruned) 条")
+                }
+            }
+        }
+    }
+
+    func refreshThemeCounts() {
+        guard let catalog else {
+            themeCounts = [:]
+            return
+        }
+        var counts: [String: Int] = [:]
+        for theme in PhotoThemeLibrary.all {
+            counts[theme.id] = catalog.count(matchingLabels: theme.labels)
+        }
+        themeCounts = counts
     }
 
     /// 某一张的评分（没记录就是 0）。
@@ -467,6 +823,8 @@ final class AppState: ObservableObject {
         self.appearance = AppearanceMode(rawValue: persistence.appearanceMode) ?? .system
         self.showSidebar = persistence.showWorkspaceSidebar
         self.showInspector = persistence.showInspector
+        // 侧栏「主题」那格的折叠状态：nil = 没存过（用默认值：展开）。
+        self.themeSectionExpanded = persistence.themesExpanded
         self.filter = CatalogFilter(
             minimumRating: persistence.catalogMinimumRating,
             flag: PhotoFlag(rawValue: persistence.catalogFlag),
@@ -852,6 +1210,14 @@ final class AppState: ObservableObject {
     private func finishScanning(generation: Int) {
         guard generation == scanGeneration else { return }
         isScanning = false
+        // 重扫会让上一次「找相似」的结果失效（照片可能已经被移走），直接退出那个状态。
+        if isFindingSimilar {
+            similarAnchor = nil
+            similarMatchIDs = []
+            similarComparedCount = 0
+        }
+        // 扫完库内容可能变了（新照片进了库）：主题数字置脏，下面那次重建会顺手算。
+        themesNeedRefresh = true
         rebuildDisplay(applySort: true)
         dropSelectionIfVanished()
         if allItems.isEmpty {
@@ -863,6 +1229,8 @@ final class AppState: ObservableObject {
             showBanner("有 \(issueCount) 个文件或子文件夹无法读取，已跳过。")
         }
         DebugLog.log("扫描完成：\(roots.count) 个文件夹 · \(allItems.count) 个素材")
+        // 库和磁盘对一遍：补指纹、认回改名/移动的照片、清掉确实不在的记录。
+        reconcileCatalog()
         // 新加进来的照片自动补跑内容分析：不用再手动点菜单。
         // 只处理「没有当前模型标签」的照片，所以重复扫描、切换文件夹都不会重算。
         if !isAnalyzing {
@@ -883,6 +1251,10 @@ final class AppState: ObservableObject {
 
     /// 在扫描过程中只过滤不排序，避免照片墙在扫描期间不断重排。
     private func rebuildDisplay(applySort: Bool) {
+        if themesNeedRefresh {
+            themesNeedRefresh = false
+            refreshThemeCounts()
+        }
         // 「有多少」和「显示哪些」是两件事：
         // 数量（侧栏、顶栏）永远报工作区里真实有多少 —— 含视频，不看「显示视频」开关；
         // 开关只管网格里放不放视频。混在一起的话，关掉开关数量就跟着少一截。
@@ -898,6 +1270,17 @@ final class AppState: ObservableObject {
         if filter.isActive, let catalog {
             let allowed = Set(catalog.matchingPaths(filter))
             items = items.filter { allowed.contains($0.id) }
+        }
+
+        // 主题（按内容分的桶）。和文件夹正交，所以放在目录范围之后单独再筛一次。
+        if let theme = selectedTheme, let catalog {
+            let allowed = Set(catalog.paths(matchingLabels: theme.labels))
+            items = items.filter { allowed.contains($0.id) }
+        }
+
+        // 「找相似」：只留这次命中的那些（含锚点自己）。
+        if isFindingSimilar {
+            items = items.filter { similarMatchIDs.contains($0.id) }
         }
 
         // 搜索：标签（中文先过映射表）或文件名。
@@ -1129,6 +1512,12 @@ final class AppState: ObservableObject {
 
     // MARK: - 排版
 
+    /// 顶栏「排版」浮层是否开着。
+    ///
+    /// 放在这里（而不是顶栏自己的 `@State`）是因为网格键盘要据此让路：popover 不抢
+    /// 键盘焦点，按键照样发到主窗口 —— 不挡住的话，空格会在浮层后面把查看器打开。
+    @Published var isLayoutPickerPresented = false
+
     /// 非 nil 时弹出排版面板。
     @Published var layoutStudio: LayoutStudioRequest?
 
@@ -1152,6 +1541,40 @@ final class AppState: ObservableObject {
 
     func closeLayoutStudio() {
         layoutStudio = nil
+    }
+
+    // MARK: - AI 编辑
+
+    /// 非 nil 时弹出 AI 编辑工作台。
+    ///
+    /// 和排版并列的另一条支线：排版是「N 张进、1 张出」的几何合成，
+    /// AI 编辑是「N 张进、每张各改一张」的内容改写，所以那边的东西这里一样都不通用。
+    @Published var aiStudio: AIStudioRequest?
+
+    func openAIStudio(presetID: String? = nil) {
+        openAIStudio(with: orderedSelection, presetID: presetID)
+    }
+
+    /// 指定素材打开工作台（查看器里就是「用当前这一张」）。
+    func openAIStudio(with items: [MediaItem], presetID: String? = nil) {
+        // AI 编辑吃的是静态图，视频用不了。
+        let stills = items.filter { $0.kind.isStill }
+        guard !stills.isEmpty else {
+            showBanner("视频不能用于 AI 编辑，请选照片。")
+            return
+        }
+        if stills.count < items.count {
+            showBanner("已跳过 \(items.count - stills.count) 个视频，AI 编辑只用照片。")
+        }
+        aiStudio = AIStudioRequest(
+            items: stills,
+            presetID: presetID,
+            catalog: catalog,
+            persistence: persistence)
+    }
+
+    func closeAIStudio() {
+        aiStudio = nil
     }
 
     /// 当前上下文里有没有可删除的东西：查看器打开着，或者瀑布流里有选中项。

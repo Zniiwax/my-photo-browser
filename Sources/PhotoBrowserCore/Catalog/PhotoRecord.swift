@@ -37,6 +37,11 @@ public struct PhotoRecord: Equatable, Sendable {
     public var labels: [String]
     /// 标签是哪一版模型算的 —— 以后换模型可以按这个挑出来重算。
     public var labelsModelID: String?
+    /// 库里有没有这张照片的特征值。
+    ///
+    /// 只读一个布尔，不把 1.5KB 的向量读进每条记录里 —— 网格一次要读几百条记录，
+    /// 真正需要向量的地方（相似搜索）会单独按需取。
+    public var hasFeature: Bool
     public var updated: Date
 
     public init(
@@ -45,6 +50,7 @@ public struct PhotoRecord: Equatable, Sendable {
         flag: PhotoFlag = .none,
         labels: [String] = [],
         labelsModelID: String? = nil,
+        hasFeature: Bool = false,
         updated: Date = Date()
     ) {
         self.path = path
@@ -52,6 +58,7 @@ public struct PhotoRecord: Equatable, Sendable {
         self.flag = flag
         self.labels = labels
         self.labelsModelID = labelsModelID
+        self.hasFeature = hasFeature
         self.updated = updated
     }
 
@@ -59,6 +66,19 @@ public struct PhotoRecord: Equatable, Sendable {
     /// 空的记录没必要留在库里 —— 用户看过一张什么都没标记的照片，不该污染索引。
     public var isEmpty: Bool {
         rating == 0 && flag == .none && labels.isEmpty
+    }
+
+    /// 这一行还有没有任何值得留下的东西。
+    ///
+    /// 和 `isEmpty` 的区别就是特征值：一张照片可能一个标签都没拿到（纯色图、截图、
+    /// 分类器拿不准的极端特写），但特征值算出来了 —— 那也是有价值的存量，
+    /// 不能因为"没有标签"就把整行删掉，否则向量会被静默丢弃。
+    ///
+    /// 还有一类要留：模型跑过、但标签和特征都没拿到（`labelsModelID` 有值）。
+    /// 这一行就是「已分析」的标记本身 —— 删掉它，这张照片下次启动又会被排进队列，
+    /// 变成每次打开都重跑一遍的死循环。
+    public var isBlank: Bool {
+        isEmpty && !hasFeature && (labelsModelID?.isEmpty ?? true)
     }
 }
 

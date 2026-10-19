@@ -65,7 +65,7 @@ public enum LayoutPlanner {
             .photo(
                 source: PhotoSource(index: 0),
                 rect: CGRect(x: 0, y: blockHeight, width: width, height: max(0, height - blockHeight)),
-                focus: options.focus)
+                focus: options.focus(forSource: 0))
         ]
 
         return LayoutPlan(
@@ -114,7 +114,7 @@ public enum LayoutPlanner {
             .photo(
                 source: PhotoSource(index: 0),
                 rect: CGRect(x: margin, y: margin, width: boxWidth, height: boxHeight),
-                focus: options.focus)
+                focus: options.focus(forSource: 0))
         ]
 
         return LayoutPlan(
@@ -145,8 +145,6 @@ public enum LayoutPlanner {
         let size = canvasSize(options: options, photo: sources[0])
         let width = pyRound(size.width)
         let height = pyRound(size.height)
-        let focus = options.focus
-
         var layers: [LayoutLayer] = []
         var noteKinds = notes
         var tiles: [PhotoSource] = []
@@ -156,7 +154,7 @@ public enum LayoutPlanner {
             layers.append(.dimmedPhoto(
                 source: PhotoSource(index: 0),
                 rect: CGRect(x: 0, y: 0, width: width, height: height),
-                focus: focus,
+                focus: options.focus(forSource: 0),
                 amount: min(0.85, options.dim)))
             if sources.count > 1 {
                 tiles = (1..<sources.count).map { PhotoSource(index: $0) }
@@ -182,8 +180,14 @@ public enum LayoutPlanner {
                 notes: noteKinds)
         }
 
-        let count = max(2, min(6, options.tiles ?? tiles.count))
-        let pool = (0..<count).map { tiles[$0 % tiles.count] }
+        // 一格一张照片：不循环复用、也不从同一张里截块凑数。
+        //
+        // 以前为了把格子填满，会把源图截一小块再铺进去 —— 等于把照片放大两三倍，
+        // 糊得没法看（只有 2 张素材时最明显）。现在能放几张就摆几张：
+        // 2 张 = 压暗的底图 + 一张偏大的小图。
+        let available = min(6, tiles.count)
+        let count = max(1, min(available, options.tiles ?? available))
+        let pool = Array(tiles.prefix(count))
         let boxes = planTiles(
             count: count,
             seed: options.seed,
@@ -192,12 +196,24 @@ public enum LayoutPlanner {
 
         var placed: [CGRect] = []
         for (index, box) in boxes.enumerated() {
-            let rect = CGRect(
+            var rect = CGRect(
                 x: pyRound(box.minX * CGFloat(width)),
                 y: pyRound(box.minY * CGFloat(height)),
                 width: pyRound(box.width * CGFloat(width)),
                 height: pyRound(box.height * CGFloat(height)))
-            layers.append(.photo(source: pool[index], rect: rect, focus: focus))
+            // 手动拖过的小图：位移按画布比例存，挪完不许整块跑出画布。
+            if let offset = options.tileOffsets[index] {
+                rect.origin.x = clampOrigin(
+                    rect.origin.x + CGFloat(pyRound(offset.x * CGFloat(width))),
+                    extent: rect.width, limit: CGFloat(width))
+                rect.origin.y = clampOrigin(
+                    rect.origin.y + CGFloat(pyRound(offset.y * CGFloat(height))),
+                    extent: rect.height, limit: CGFloat(height))
+            }
+            layers.append(.photo(
+                source: pool[index],
+                rect: rect,
+                focus: options.focus(forSource: pool[index].index)))
             placed.append(rect)
         }
 
@@ -227,7 +243,6 @@ public enum LayoutPlanner {
         let size = canvasSize(options: options, photo: sources[0])
         let width = pyRound(size.width)
         let height = pyRound(size.height)
-        let focus = options.focus
 
         var topHeight = pyRound(CGFloat(height) * options.topRatio)
         var midHeight = pyRound(CGFloat(height) * options.midRatio)
@@ -268,7 +283,7 @@ public enum LayoutPlanner {
             layers.append(.photo(
                 source: source,
                 rect: CGRect(x: x, y: 0, width: max(0, w), height: topHeight),
-                focus: focus))
+                focus: options.focus(forSource: source.index)))
         }
 
         let (color, sampled) = resolveColor(options: options, photo: big)
@@ -278,7 +293,7 @@ public enum LayoutPlanner {
         layers.append(.photo(
             source: PhotoSource(index: 0),
             rect: CGRect(x: 0, y: topHeight + midHeight, width: width, height: max(0, bottomHeight)),
-            focus: focus))
+            focus: options.focus(forSource: 0)))
 
         return LayoutPlan(
             kind: .threeBand,
@@ -324,7 +339,10 @@ public enum LayoutPlanner {
             .solid(
                 rect: CGRect(origin: .zero, size: composition.canvasSize),
                 color: composition.background),
-            .photo(source: PhotoSource(index: 0), rect: composition.photoRect, focus: options.focus)
+            .photo(
+                source: PhotoSource(index: 0),
+                rect: composition.photoRect,
+                focus: options.focus(forSource: 0))
         ]
 
         return LayoutPlan(
@@ -385,7 +403,7 @@ public enum LayoutPlanner {
                     y: index * (frameHeight + gap),
                     width: width,
                     height: max(0, frameHeight)),
-                focus: options.focus))
+                focus: options.focus(forSource: pool[index])))
         }
 
         return LayoutPlan(
@@ -409,6 +427,11 @@ public enum LayoutPlanner {
     static func pyRound(_ value: CGFloat) -> Int {
         guard value.isFinite else { return 0 }
         return Int(value.rounded(.toNearestOrEven))
+    }
+
+    /// 把一个原点夹进「整块还在画布里」的范围。
+    static func clampOrigin(_ value: CGFloat, extent: CGFloat, limit: CGFloat) -> CGFloat {
+        min(max(value, 0), max(0, limit - extent))
     }
 
     /// 画布尺寸。`auto` 只在内缩单图里是默认值，但它对任何排版都安全可用。
@@ -454,7 +477,10 @@ public enum LayoutPlanner {
     }
 
     /// 只有一张照片时，从这张里截六块当小图（对应 Python 的 `derived_tiles`）。
-    static func derivedTiles(image: CGImage) -> [PhotoSource] {
+    ///
+    /// `index` 是这张照片在计划里的源图下标 —— 照片不够分、需要从某一张里再截几块时，
+    /// 截出来的块也得指向同一下标，不能一律写 0。
+    static func derivedTiles(image: CGImage, index: Int = 0) -> [PhotoSource] {
         let boxes: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
             (0.04, 0.06, 0.52, 0.44),
             (0.50, 0.10, 0.46, 0.40),
@@ -472,7 +498,7 @@ public enum LayoutPlanner {
                 y: (y * height).rounded(.towardZero),
                 width: ((x + boxWidth) * width).rounded(.towardZero) - (x * width).rounded(.towardZero),
                 height: ((y + boxHeight) * height).rounded(.towardZero) - (y * height).rounded(.towardZero))
-            return PhotoSource(index: 0, crop: rect)
+            return PhotoSource(index: index, crop: rect)
         }
     }
 
@@ -497,6 +523,18 @@ public enum LayoutPlanner {
     static func planTiles(count: Int, seed: Int, gap: Double, margin: Double) -> [CGRect] {
         var random = SeededRandom(seed: seed)
         let available = 1 - 2 * margin
+
+        // 只有一张小图：不硬拆成两栏 —— 一张偏大的、随机偏一侧的图更像拼贴，
+        // 也不会把照片压进又细又长的框里。
+        if count <= 1 {
+            let width = available * random.uniform(0.60, 0.70)
+            let height = available * random.uniform(0.50, 0.60)
+            return [CGRect(
+                x: margin + (available - width) * random.uniform(0.12, 0.88),
+                y: margin + (available - height) * random.uniform(0.12, 0.88),
+                width: width,
+                height: height)]
+        }
 
         let columnGap = available * random.uniform(0.045, 0.075)
         let leftWidth = available * random.uniform(0.50, 0.58)

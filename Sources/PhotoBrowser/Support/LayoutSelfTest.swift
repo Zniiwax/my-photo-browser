@@ -107,7 +107,7 @@ enum LayoutSelfTest {
     private static func describe(_ note: LayoutNoteKind) -> String {
         switch note {
         case .belowRecommended(let selected, let recommended):
-            return "只选了 \(selected) 张（推荐 \(recommended) 张），会用兜底方案"
+            return "只选了 \(selected) 张（推荐 \(recommended) 张）"
         case .truncated(let used, let ignored):
             return "用了 \(used) 张，忽略 \(ignored) 张"
         case .tilesDerivedFromSinglePhoto:

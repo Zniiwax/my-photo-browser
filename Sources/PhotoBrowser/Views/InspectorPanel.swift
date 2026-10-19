@@ -61,6 +61,8 @@ struct InspectorPanel: View {
                     titleBlock(for: item)
                     ratingRow(for: item)
 
+                    findSimilarRow(for: item)
+
                     if let summary = state.inspectorDetails?.summaryText {
                         Text(summary)
                             .font(DS.Text.secondary)
@@ -165,6 +167,40 @@ struct InspectorPanel: View {
     /// 评分与旗标。鼠标党的入口 —— 键盘党用 0–5 / P / X。
     ///
     /// 收成**一条**控制带：之前星号和旗标分居两端、中间空一大块，看着像两组不相干的东西。
+    /// 「找相似」：以这一张为锚点，把网格筛成"最像的 N 张"。
+    ///
+    /// 放在检视器里而不是塞进搜索框：相似搜索必须有一张**起点照片**，
+    /// 而搜索框是「从无到有」的入口 —— 两者不是一回事（也就没法写成搜索语法）。
+    private func findSimilarRow(for item: MediaItem) -> some View {
+        let isAnchor = state.similarAnchor?.id == item.id
+        return HStack(spacing: 8) {
+            Button {
+                if isAnchor {
+                    state.clearSimilar()
+                } else {
+                    state.findSimilar(to: item)
+                }
+            } label: {
+                Label(isAnchor ? "正在按这张找相似" : "找相似",
+                      systemImage: isAnchor ? "checkmark.circle.fill" : "square.on.square")
+                    .font(DS.Text.primary)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isAnchor ? Color.accentColor : Color.primary)
+            .help(isAnchor
+                  ? "点一下退出「找相似」"
+                  : "把网格筛成和这一张最像的 \(AppState.similarLimit) 张（需要先跑过内容分析）")
+
+            Spacer(minLength: 0)
+
+            if isAnchor {
+                Text("\(state.similarOtherCount) 张像它")
+                    .font(DS.Text.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func ratingRow(for item: MediaItem) -> some View {
         let rating = state.rating(for: item.id)
         let flag = state.flag(for: item.id)

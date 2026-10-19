@@ -124,6 +124,63 @@ public struct LayoutPlan: Sendable, Equatable {
             width: side,
             height: side)
     }
+
+    /// 画布上的点落在哪张照片上，从上往下找（后面的图层画在上面）。
+    ///
+    /// 界面用它做「拖一下换裁切位置」的命中判断：拿到的是这一格的源图下标、
+    /// 占的矩形和当前焦点，够算拖动后的新焦点。
+    public func photoLayer(
+        atCanvasPoint point: CGPoint
+    ) -> (layerIndex: Int, source: PhotoSource, rect: CGRect, focus: CGPoint)? {
+        for index in layers.indices.reversed() {
+            switch layers[index] {
+            case .photo(let source, let rect, let focus):
+                if rect.contains(point) { return (index, source, rect, focus) }
+            case .dimmedPhoto(let source, let rect, let focus, _):
+                if rect.contains(point) { return (index, source, rect, focus) }
+            case .solid, .gradient:
+                continue
+            }
+        }
+        return nil
+    }
+
+    /// 有没有哪张照片挪得动：源图比它占的那一格大，才有可以裁掉的余量。
+    ///
+    /// 内缩单图（画布跟照片同比）和相框都是「刚好放下」，没有可挪的余地。
+    /// 界面据此决定要不要提示「拖一下调位置」—— 给一个拖不动的提示更糟。
+    public func hasMovablePhoto(sourceSizes: [CGSize]) -> Bool {
+        for layer in layers {
+            let geometry: (source: PhotoSource, rect: CGRect, focus: CGPoint)?
+            switch layer {
+            case .photo(let s, let r, let f):
+                geometry = (s, r, f)
+            case .dimmedPhoto(let s, let r, let f, _):
+                geometry = (s, r, f)
+            case .solid, .gradient:
+                geometry = nil
+            }
+            guard let geometry,
+                  sourceSizes.indices.contains(geometry.source.index),
+                  let placement = CoverCrop.placement(
+                    sourceSize: sourceSizes[geometry.source.index],
+                    in: geometry.rect,
+                    focus: geometry.focus) else { continue }
+            if placement.drawRect.width - geometry.rect.width > 0.5
+                || placement.drawRect.height - geometry.rect.height > 0.5 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 这一层是不是散落拼贴的小图：拿矩形和 `tileRects` 对照，是的话给出小图下标。
+    ///
+    /// 图层顺序是「底图 → 小图…」，光看图层下标分不出底图和第一张小图，
+    /// 而拖动时要区分（小图能挪，底图只铺满画布）。
+    public func tileIndex(forRect rect: CGRect) -> Int? {
+        tileRects.firstIndex(of: rect)
+    }
 }
 
 /// 渲染结果。

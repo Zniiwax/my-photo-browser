@@ -3,7 +3,10 @@ import AppKit
 /// 查看器键盘与滚轮事件。
 ///
 /// 使用局部事件监听（而不是焦点绑定），保证在沉浸式查看时
-/// 无论焦点在哪里都能响应 ESC / ← / → / 空格 / 缩放等操作。
+/// 无论焦点在哪里都能响应 ESC / 空格（退出）/ ← / → / 缩放等操作。
+///
+/// 空格和网格里是**同一个键的两端**：网格里空格进来，查看器里空格出去，
+/// 也就是 Finder 快速查看那套开关。视频的播放 / 暂停因此让位给 K。
 @MainActor
 final class ViewerKeyMonitor {
     var onClose: (() -> Void)?
@@ -22,6 +25,8 @@ final class ViewerKeyMonitor {
     var onSwipe: ((Bool) -> Void)?
     /// 鼠标是否停在左右面板上：是的话滚轮交给面板自己处理（滚列表），不再缩放图片。
     var isPointerOverPanel: (() -> Bool)?
+    /// 查看器里的排版浮层是否开着。
+    var isPopoverOpen: (() -> Bool)?
     /// 查看器所在的那个窗口。sheet / 弹窗是**另外的窗口**，它们的事件不该被这里拦下来。
     weak var viewerWindow: NSWindow?
 
@@ -61,6 +66,9 @@ final class ViewerKeyMonitor {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard isViewerEvent(event) else { return false }
+        // 查看器里的排版浮层开着时不接键盘（和网格那边同一个坑：popover 不抢键盘焦点，
+        // 按键照样发到主窗口，不挡住的话空格会在浮层后面把查看器关掉）。
+        if isPopoverOpen?() == true { return false }
         // 系统级组合键交还系统处理。
         if event.modifierFlags.contains(.command) { return false }
 
@@ -70,7 +78,9 @@ final class ViewerKeyMonitor {
         case 124: onNext?(); return true                 // →
         case 126: onPrevious?(); return true             // ↑
         case 125: onNext?(); return true                 // ↓
-        case 49: onTogglePlay?(); return true            // 空格
+        case 49:                                         // 空格 = 退出（和 ⎋ 一样，把空格做成「开关」）
+            if event.isARepeat { return true }
+            onClose?(); return true
         case 3: onFullScreen?(); return true             // F
         case 29: onFit?(); return true                   // 0
         case 18: onActualSize?(); return true            // 1
@@ -89,6 +99,8 @@ final class ViewerKeyMonitor {
         case "0": onFit?(); return true
         case "1": onActualSize?(); return true
         case "f", "F": onFullScreen?(); return true
+        // 空格让给了「退出」，视频的播放 / 暂停挪到 K。
+        case "k", "K": onTogglePlay?(); return true
         case "t", "T": onToggleThumbnailStrip?(); return true
         case "i", "I": onToggleInfo?(); return true
         default: return false

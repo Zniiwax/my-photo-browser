@@ -58,4 +58,30 @@ public enum CoverCrop {
         guard x.isFinite, y.isFinite else { return nil }
         return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
     }
+
+    /// 把图在 `rect` 里拖 `delta` 个画布像素之后，焦点该变成多少。
+    ///
+    /// 「拖动照片」和「改焦点」是同一件事的两种说法：往右拖 = 焦点往左走。
+    /// 某个方向没有可裁的余地（图刚好铺满）时，那条轴原样不动 —— 拖了也不该有反应。
+    /// 结果夹在 0–1，拖到头就停住。
+    public static func shiftedFocus(
+        from focus: CGPoint,
+        byCanvasDelta delta: CGSize,
+        sourceSize: CGSize,
+        in rect: CGRect
+    ) -> CGPoint {
+        guard let placement = placement(sourceSize: sourceSize, in: rect, focus: focus) else {
+            return focus
+        }
+        var next = focus
+        let overflowX = placement.drawRect.width - rect.width
+        if overflowX > 0.5 {
+            next.x = min(max(focus.x - delta.width / overflowX, 0), 1)
+        }
+        let overflowY = placement.drawRect.height - rect.height
+        if overflowY > 0.5 {
+            next.y = min(max(focus.y - delta.height / overflowY, 0), 1)
+        }
+        return next
+    }
 }

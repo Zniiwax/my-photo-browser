@@ -69,14 +69,14 @@ extension LayoutKind {
         case .insetPhoto:
             return LayoutInputRule(minimum: 1, recommended: 1, maximum: 1, perInput: true)
         case .scatterCollage:
-            // 1 张底图 + 最少 2 张小图。
-            return LayoutInputRule(minimum: 3, recommended: 5, maximum: 7, perInput: false)
+            // 1 张底图 + 最少 1 张小图。2 张就能排（小图按需要循环复用）。
+            return LayoutInputRule(minimum: 2, recommended: 5, maximum: 7, perInput: false)
         case .threeBand:
             // 1 张大图 + 正好 3 张小图条，没有「少给」的合理形态。
             return LayoutInputRule(minimum: 4, recommended: 4, maximum: 4, perInput: false)
         case .filmstrip:
-            // 默认 3 条。
-            return LayoutInputRule(minimum: 3, recommended: 3, maximum: 3, perInput: false)
+            // 默认 3 条；2 张起就能用 —— 不够条数时按顺序循环复用（界面会提示）。
+            return LayoutInputRule(minimum: 2, recommended: 3, maximum: 3, perInput: false)
         case .frame:
             // 给单张照片加相框，每张各出一张。
             return LayoutInputRule(minimum: 1, recommended: 1, maximum: 1, perInput: true)

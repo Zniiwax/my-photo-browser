@@ -37,6 +37,17 @@ final class LayoutStudioModel: ObservableObject {
     @Published var status: String?
     /// 最近一次导出的成品（批量导出时是全部）。
     @Published private(set) var lastExportURLs: [URL] = []
+    /// 流式导出的进度。非 nil = 正在一边渲染一边写盘。
+    @Published private(set) var streamingExportProgress: (done: Int, total: Int)?
+
+    /// 这次是不是"流式导出"：大批量时不在内存里攒成品条，渲染一张写一张。
+    ///
+    /// 为什么需要它：成品要留在内存里供预览条使用，所以张数被 1.5GB 的预算掐着
+    /// （相框这种原图尺寸的成品一张就接近 100MB）。几百张的需求只能靠"不攒"来解决 ——
+    /// 代价是批量时没有逐张预览，所以界面上要写明。
+    private var streamingExportTarget: (directory: URL, name: String)?
+    private var streamingExportWritten: [URL] = []
+    private var streamingExportFailed = 0
     /// 自动取色的结果（整张照片、不带区域）。用来生成同族色。
     @Published private(set) var autoColor: LayoutColor?
     /// 是否处于「在预览上点一下取色」的模式。
@@ -76,7 +87,10 @@ final class LayoutStudioModel: ObservableObject {
     init(items: [MediaItem], kind: LayoutKind) {
         self.materials = items
         self.kind = kind
-        self.options = LayoutOptions.defaults(for: kind)
+        var options = LayoutOptions.defaults(for: kind)
+        // 胶片条默认 3 条；照片不够 3 张时按实际张数来 —— 一上来就循环复用看着像出错。
+        if kind == .filmstrip { options.frames = min(3, max(1, items.count)) }
+        self.options = options
     }
 
     // MARK: - 派生
@@ -143,6 +157,7 @@ final class LayoutStudioModel: ObservableObject {
 
         self.kind = kind
         self.options = LayoutOptions.defaults(for: kind)
+        if kind == .filmstrip { self.options.frames = min(3, max(1, materials.count)) }
         if kind.usesSampledColor {
             self.options.fixedColor = carriedColor
             self.options.sampleRegion = carriedRegion
@@ -253,7 +268,26 @@ final class LayoutStudioModel: ObservableObject {
     /// 「换一版」：换随机种子，换一种摆法。
     func shuffle() {
         options.seed = options.seed &+ 1
+        // 换一版 = 整版重摆，之前挪过的位置作废（第 2 张小图已经不是同一张了）。
+        tileOffsets.removeAll()
         render()
+    }
+
+    /// 小图数量：摆法整体变了，挪过的位置同样作废。
+    func setTileCount(_ count: Int) {
+        let clamped = min(max(1, count), maxTileCount)
+        guard options.tiles != clamped else { return }
+        options.tiles = clamped
+        tileOffsets.removeAll()
+        render()
+    }
+
+    /// 散落拼贴这一版最多能放几张小图：底图之外的照片数（渐变底时是全部照片）。
+    /// 一格只放一张，不会再为了填满而循环或截块。
+    var maxTileCount: Int {
+        guard kind == .scatterCollage else { return 1 }
+        let usable = options.background == .photo ? max(1, materials.count - 1) : max(1, materials.count)
+        return min(6, usable)
     }
 
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -278,6 +312,9 @@ final class LayoutStudioModel: ObservableObject {
     func removeMaterial(_ id: String) {
         guard materials.count > 1 else { return }
         materials.removeAll { $0.id == id }
+        // 胶片条：照片少了，条数跟着收 —— 否则会悄悄变成循环复用。
+        if kind == .filmstrip { options.frames = min(options.frames, max(1, materials.count)) }
+        if kind == .scatterCollage { options.tiles = min(options.tiles ?? maxTileCount, maxTileCount) }
         previewIndex = 0
         render()
     }
@@ -375,6 +412,124 @@ final class LayoutStudioModel: ObservableObject {
         render()
     }
 
+    // MARK: - 拖动照片，调裁切位置
+
+    /// 每张照片自己的裁切位置（键是 `MediaItem.id`），没记录的就是「居中」。
+    ///
+    /// 按**照片**记而不是按**格子**记：同一张出现在多格里（散落拼贴的复用、胶片条的
+    /// 循环、三段式里大图兼小图条）时该一起动 —— 用户拖的是这张照片。
+    @Published private(set) var photoFocus: [String: CGPoint] = [:]
+
+    /// 散落拼贴里逐张小图被挪到哪儿了：键是小图下标，值是相对画布的位移（宽高比例）。
+    ///
+    /// 按**下标**记而不是按照片：摆位属于这一版摆法（同一张复用出现两次时可以分开摆），
+    /// 换一版或改张数就作废 —— 那时候「第 2 张小图」已经不是原来那张了。
+    @Published private(set) var tileOffsets: [Int: CGPoint] = [:]
+
+    /// 有没有哪儿被手动挪过（裁切或小图）。界面上据此显示「重置位置」。
+    var hasManualFocus: Bool { !photoFocus.isEmpty || !tileOffsets.isEmpty }
+
+    /// 当前这套参数下照片挪不挪得动（图比格子大才有余量）。内缩单图、相框不吃这一套。
+    var canMovePhotos: Bool {
+        guard let plan = currentPlan else { return false }
+        return plan.hasMovablePhoto(sourceSizes: sourceSizes(forPlanAt: previewIndex))
+    }
+
+    /// 一次拖动的起点几何。
+    ///
+    /// 每次移动都基于**起点**算，而不是上一帧：重渲染是异步的，拿还没更新的
+    /// 计划当基准，一段拖动会被吃成最后一小步。
+    struct PhotoDrag {
+        let itemID: String
+        let rect: CGRect
+        let sourceSize: CGSize
+        let startFocus: CGPoint
+    }
+
+    /// 这一下按在哪张照片上。落在色块、留白或还没出图时返回 nil。
+    func photoDrag(atCanvasPoint point: CGPoint) -> PhotoDrag? {
+        guard let plan = currentPlan,
+              let hit = plan.photoLayer(atCanvasPoint: point) else { return nil }
+        // 1:1 排版每份计划只有一张源图，下标恒为 0。
+        let itemIndex = kind.inputRule.perInput ? previewIndex : hit.source.index
+        guard renderedMaterials.indices.contains(itemIndex) else { return nil }
+        let sizes = sourceSizes(forPlanAt: previewIndex)
+        guard sizes.indices.contains(hit.source.index) else { return nil }
+        let size = sizes[hit.source.index]
+        guard size.width >= 1, size.height >= 1 else { return nil }
+
+        let item = renderedMaterials[itemIndex]
+        return PhotoDrag(
+            itemID: item.id,
+            rect: hit.rect,
+            sourceSize: size,
+            startFocus: photoFocus[item.id] ?? hit.focus)
+    }
+
+    /// 从起点拖了 `delta` 之后这张照片的新位置。拖回正中就当没动过。
+    func updatePhotoDrag(_ drag: PhotoDrag, totalCanvasDelta delta: CGSize) {
+        let moved = CoverCrop.shiftedFocus(
+            from: drag.startFocus,
+            byCanvasDelta: delta,
+            sourceSize: drag.sourceSize,
+            in: drag.rect)
+        let stored: CGPoint? = moved == options.focus ? nil : moved
+        guard photoFocus[drag.itemID] != stored else { return }
+        photoFocus[drag.itemID] = stored
+        scheduleRender()
+    }
+
+    /// 全部回到居中。
+    func resetPhotoFocus() {
+        guard hasManualFocus else { return }
+        photoFocus.removeAll()
+        tileOffsets.removeAll()
+        scheduleRender()
+    }
+
+    // MARK: - 拖动散落拼贴的小图，摆位置
+
+    /// 一次「挪小图」的起点几何。
+    struct TileDrag {
+        let index: Int
+        let rect: CGRect
+        let canvasSize: CGSize
+        let startOffset: CGPoint
+    }
+
+    /// 这一下按在哪张小图上。散落拼贴之外、或按在底图上时返回 nil。
+    func tileDrag(atCanvasPoint point: CGPoint) -> TileDrag? {
+        guard kind == .scatterCollage,
+              let plan = currentPlan,
+              let hit = plan.photoLayer(atCanvasPoint: point),
+              let index = plan.tileIndex(forRect: hit.rect) else { return nil }
+        let canvas = plan.canvasSize
+        guard canvas.width >= 1, canvas.height >= 1 else { return nil }
+        return TileDrag(
+            index: index,
+            rect: hit.rect,
+            canvasSize: canvas,
+            startOffset: tileOffsets[index] ?? .zero)
+    }
+
+    /// 从起点拖了 `delta` 之后，这张小图的新位移。挪到画布边就停住。
+    func updateTileDrag(_ drag: TileDrag, totalCanvasDelta delta: CGSize) {
+        let canvas = drag.canvasSize
+        // 夹的是「整块还在画布里」，不是位移本身 —— 每张的余量按它自己的边距算。
+        let dx = min(max(delta.width, -drag.rect.minX), canvas.width - drag.rect.maxX)
+        let dy = min(max(delta.height, -drag.rect.minY), canvas.height - drag.rect.maxY)
+        let moved = CGPoint(
+            x: drag.startOffset.x + dx / canvas.width,
+            y: drag.startOffset.y + dy / canvas.height)
+        let stored: CGPoint? = abs(moved.x) < 0.0005 && abs(moved.y) < 0.0005 ? nil : moved
+        guard tileOffsets[drag.index] != stored else { return }
+        tileOffsets[drag.index] = stored
+        scheduleRender()
+    }
+
+    /// 能不能挪小图：散落拼贴才有自由摆位，别的排版格子是定死的。
+    var canMoveTiles: Bool { kind == .scatterCollage }
+
     /// 当前这一份成品的源图尺寸，顺序与 plan 里的 `source.index` 对齐。
     private func sourceSizes(forPlanAt index: Int) -> [CGSize] {
         let items = kind.inputRule.perInput
@@ -437,9 +592,16 @@ final class LayoutStudioModel: ObservableObject {
                 return StickerBatch(images: [choice.id: image])
             }()
             let images = loaded.map(\.image)
+            let itemIDs = loaded.map(\.item.id)
+            let photoFocus = self.photoFocus
+            let tileOffsets = self.tileOffsets
             let started = Date()
             let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                let plans = Self.makePlans(kind: kind, options: options, sources: images, frameInfos: infos)
+                let plans = Self.makePlans(
+                    kind: kind, options: options,
+                    itemIDs: itemIDs, sources: images,
+                    frameInfos: infos, photoFocus: photoFocus,
+                    tileOffsets: tileOffsets)
                 guard let plan = plans.first else { return nil }
                 return LayoutRenderer.render(plan: plan, sources: images, stickers: stickerBatch.images)
             }.value
@@ -523,15 +685,20 @@ final class LayoutStudioModel: ObservableObject {
             var needed: [MediaItem]
             if kind.inputRule.perInput {
                 needed = items
-                // 1:1 是「每张各出一张成品」，成品要一直留在内存里等导出 ——
-                // 相框的成品还是原图尺寸，几十张就是几个 G。按成品占用掐一个上限。
-                let limit = Self.perInputBatchLimit(kind: kind, options: options)
-                if needed.count > limit {
-                    needed = Array(needed.prefix(limit))
-                    self.batchLimitNotice =
-                        "一次最多出 \(limit) 张（成品要一直放在内存里等导出），这次用了前 \(limit) 张。"
-                } else {
+                if self.streamingExportTarget != nil {
+                    // 流式导出：成品不留在内存里，所以不受预算限制，整批都出。
                     self.batchLimitNotice = nil
+                } else {
+                    // 1:1 是「每张各出一张成品」，成品要一直留在内存里等导出 ——
+                    // 相框的成品还是原图尺寸，几十张就是几个 G。按成品占用掐一个上限。
+                    let limit = Self.perInputBatchLimit(kind: kind, options: options)
+                    if needed.count > limit {
+                        needed = Array(needed.prefix(limit))
+                        self.batchLimitNotice =
+                            "一次最多出 \(limit) 张（成品要一直放在内存里等导出），这次用了前 \(limit) 张。"
+                    } else {
+                        self.batchLimitNotice = nil
+                    }
                 }
             } else if let limit = kind.inputRule.maximum {
                 needed = Array(items.prefix(limit))
@@ -586,10 +753,16 @@ final class LayoutStudioModel: ObservableObject {
                 }
 
                 let batch = ImageBatch(images: sources)
+                let itemIDs = loaded.map(\.item.id)
+                let photoFocus = self.photoFocus
+                let tileOffsets = self.tileOffsets
                 let result = await Task.detached(priority: .userInitiated) {
                     () -> ([CGImage], [LayoutPlan], LayoutColor?) in
                     let chunkPlans = Self.makePlans(
-                        kind: kind, options: options, sources: batch.images, frameInfos: frameInfos)
+                        kind: kind, options: options,
+                        itemIDs: itemIDs, sources: batch.images,
+                        frameInfos: frameInfos, photoFocus: photoFocus,
+                        tileOffsets: tileOffsets)
                     var images: [CGImage] = []
                     for plan in chunkPlans {
                         if let image = LayoutRenderer.render(
@@ -603,8 +776,25 @@ final class LayoutStudioModel: ObservableObject {
                 }.value
                 guard !Task.isCancelled, self.generation == current else { return }
 
-                outputs.append(contentsOf: result.0)
-                plans.append(contentsOf: Array(result.1.prefix(result.0.count)))
+                if let target = self.streamingExportTarget {
+                    // 流式：写完就放掉，不进 outputs —— 这就是"不攒成品条"。
+                    for (index, image) in result.0.enumerated() {
+                        let source = loaded.indices.contains(index) ? loaded[index].item.fileName : nil
+                        if let url = try? LayoutExporter.write(
+                            image, into: target.directory, name: target.name, sourceName: source) {
+                            self.streamingExportWritten.append(url)
+                        } else {
+                            self.streamingExportFailed += 1
+                        }
+                    }
+                    self.streamingExportProgress = (
+                        min(start + chunk.count, needed.count), needed.count)
+                } else {
+                    outputs.append(contentsOf: result.0)
+                    plans.append(contentsOf: Array(result.1.prefix(result.0.count)))
+                }
+                // 素材清单两种模式都要记：下面那个「至少读出来几张」的判断要靠它。
+                // 它只是 MediaItem（小结构体），不是像素，几百条也无所谓。
                 renderedItems.append(contentsOf: loaded.map(\.item))
                 if autoColor == nil { autoColor = result.2 }
             }
@@ -612,6 +802,13 @@ final class LayoutStudioModel: ObservableObject {
             guard !Task.isCancelled, self.generation == current else { return }
 
             guard renderedItems.count >= kind.inputRule.minimum else {
+                if let target = self.streamingExportTarget {
+                    // 流式导出中途失败：把已经写出去的数量如实说清楚，别让人以为全成了。
+                    self.finishStreamingExport(
+                        directory: target.directory,
+                        failure: "这些照片都读不出来。")
+                    return
+                }
                 self.isRendering = false
                 self.isPreparing = false
                 self.outputs = []
@@ -624,6 +821,13 @@ final class LayoutStudioModel: ObservableObject {
 
             self.isRendering = false
             self.isPreparing = false
+            if let target = self.streamingExportTarget {
+                // 流式导出：成品已经在磁盘上了，内存里不留 —— 也不动中间的预览条，
+                // 免得导出期间画面突然空掉。
+                self.renderedMaterials = renderedItems
+                self.finishStreamingExport(directory: target.directory, failure: nil)
+                return
+            }
             DebugLog.log("全分辨率成品：\(outputs.count) 张，"
                 + "头一张 \(outputs.first.map { "\($0.width)×\($0.height)" } ?? "—")，"
                 + "用时 \(Int(Date().timeIntervalSince(renderStarted) * 1000))ms")
@@ -716,17 +920,34 @@ final class LayoutStudioModel: ObservableObject {
     nonisolated private static func makePlans(
         kind: LayoutKind,
         options: LayoutOptions,
+        itemIDs: [String],
         sources: [CGImage],
-        frameInfos: [FrameInfo?]
+        frameInfos: [FrameInfo?],
+        photoFocus: [String: CGPoint],
+        tileOffsets: [Int: CGPoint]
     ) -> [LayoutPlan] {
+        var base = options
+        // 底图 / 小图 / 条的位置微调由模型保管，规划前再填进去（只散落拼贴读它）。
+        base.tileOffsets = tileOffsets
         if kind.inputRule.perInput {
             return sources.enumerated().compactMap { index, image in
-                var perSource = options
+                var perSource = base
                 perSource.frameInfo = frameInfos.indices.contains(index) ? frameInfos[index] : nil
+                // 1:1 排版每份计划只喂一张源图，`source.index` 恒为 0 ——
+                // 把这一张调过的位置填到 0 上，不然「逐张微调」在这类排版里会失灵。
+                perSource.focusOverrides = [:]
+                if itemIDs.indices.contains(index), let focus = photoFocus[itemIDs[index]] {
+                    perSource.focusOverrides = [0: focus]
+                }
                 return LayoutPlanner.plan(kind: kind, options: perSource, sources: [image])
             }
         }
-        return LayoutPlanner.plan(kind: kind, options: options, sources: sources).map { [$0] } ?? []
+        // N:1：源图下标就是 `sources` 的下标，逐张把调过的位置填进去。
+        base.focusOverrides = [:]
+        for (index, id) in itemIDs.enumerated() {
+            if let focus = photoFocus[id] { base.focusOverrides[index] = focus }
+        }
+        return LayoutPlanner.plan(kind: kind, options: base, sources: sources).map { [$0] } ?? []
     }
 
     // MARK: - 1:1 批量的内存账
@@ -818,7 +1039,53 @@ final class LayoutStudioModel: ObservableObject {
 
     var exportDirectory: URL { ExportDirectory.suggested }
 
+    /// 这次要不要走流式：1:1 排版、而且张数超过内存预算的上限。
+    var shouldStreamExport: Bool {
+        kind.inputRule.perInput
+            && materials.count > Self.perInputBatchLimit(kind: kind, options: options)
+    }
+
+    /// 大批量导出：不出成品条，渲染一张写一张。
+    ///
+    /// 和普通导出的区别只有一处 —— **不把成品留在内存里**，所以不受 1.5GB 预算的限制。
+    /// 代价是这批没有逐张预览（本来就是超过上限的那一批，预览条里只有前几张）。
+    func exportStreaming() {
+        guard streamingExportTarget == nil else { return }
+        guard !isRendering, !isDebouncing else {
+            status = "正在出全分辨率的成品，稍等一下再导出。"
+            return
+        }
+        streamingExportTarget = (exportDirectory, kind.title)
+        streamingExportWritten = []
+        streamingExportFailed = 0
+        streamingExportProgress = (0, materials.count)
+        status = "正在流式导出 \(materials.count) 张（不逐张预览）…"
+        render()
+    }
+
+    /// 收尾：报数、把结果记到 `lastExportURLs`（供「在访达中显示」用）。
+    private func finishStreamingExport(directory: URL, failure: String?) {
+        let written = streamingExportWritten
+        let failed = streamingExportFailed
+        streamingExportTarget = nil
+        streamingExportProgress = nil
+        lastExportURLs = written
+        if let failure {
+            status = failure
+        } else if written.isEmpty {
+            status = "没能写出任何成品。"
+        } else {
+            status = failed > 0
+                ? "流式导出 \(written.count) 张（有 \(failed) 张写失败）到「\(directory.lastPathComponent)」"
+                : "流式导出 \(written.count) 张到「\(directory.lastPathComponent)」（没逐张预览）"
+        }
+    }
+
     func export() {
+        if shouldStreamExport {
+            exportStreaming()
+            return
+        }
         guard !outputs.isEmpty else {
             status = "还没有可以导出的成品。"
             return
@@ -831,11 +1098,17 @@ final class LayoutStudioModel: ObservableObject {
         do {
             var written: [URL] = []
             for (index, image) in outputs.enumerated() {
-                let number = outputs.count > 1 ? index + 1 : nil
+                // 1:1 排版（一张进一张出）：文件名带上源图名，比「-3」有用得多。
+                // 多图合一的排版没有"唯一的源图"，仍然用序号。
+                let source = kind.inputRule.perInput && renderedMaterials.indices.contains(index)
+                    ? renderedMaterials[index].fileName
+                    : nil
+                let number = (source == nil && outputs.count > 1) ? index + 1 : nil
                 written.append(try LayoutExporter.write(
                     image,
                     into: exportDirectory,
                     name: kind.title,
+                    sourceName: source,
                     index: number))
             }
             lastExportURLs = written

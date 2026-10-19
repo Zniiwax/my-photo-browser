@@ -77,11 +77,11 @@ public enum PhotoClassifier {
         return halves.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
-    /// 把存下来的特征值读回成浮点数组（将来做相似搜索用）。
+    /// 把存下来的特征值读回成浮点数组（相似搜索 / 连拍聚类用）。
+    ///
+    /// 实现搬去了 `ImageFeature.decode` —— 那条链路不该依赖 Vision，
+    /// 这里保留同一个入口只是为了不用改调用点。
     public static func decodeFeature(_ data: Data) -> [Float] {
-        data.withUnsafeBytes { buffer in
-            let halves = buffer.bindMemory(to: Float16.self)
-            return halves.map { Float($0) }
-        }
+        ImageFeature.decode(data)
     }
 }

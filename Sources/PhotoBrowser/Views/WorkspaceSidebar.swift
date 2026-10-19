@@ -20,6 +20,7 @@ struct WorkspaceSidebar: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         allItemsRow
+                        themeSection
                         folderSection
                     }
                     .padding(.horizontal, 6)
@@ -56,6 +57,82 @@ struct WorkspaceSidebar: View {
             isSelected: state.selectedPath == nil,
             onSelect: { state.selectPath(nil) },
             help: "工作区里所有文件夹的素材")
+    }
+
+    /// 「主题」：按**内容**分的桶（人像 / 风光 / 美食…）。
+    ///
+    /// 放在「工作区」和「文件夹」之间 —— 它和文件夹是两个维度（「在哪」vs「是什么」），
+    /// 两组都常点，谁也别埋在谁下面。桶是用 Vision 的标签算的，不联网、不额外计算。
+    @ViewBuilder
+    private var themeSection: some View {
+        if !state.roots.isEmpty {
+            themeHeader
+            if state.isThemeSectionExpanded {
+                if state.hasNoThemeData {
+                    themeEmptyRow
+                } else {
+                    ForEach(PhotoThemeLibrary.all) { theme in
+                        SidebarRow(
+                            title: theme.title,
+                            symbol: theme.symbol,
+                            count: state.themeCounts[theme.id] ?? 0,
+                            isSelected: state.selectedThemeID == theme.id,
+                            onSelect: { state.selectTheme(theme.id) },
+                            help: "只看「\(theme.title)」—— 整个工作区里有 \(state.themeCounts[theme.id] ?? 0) 张\n（按内容分析认出来的；再点一次取消）")
+                    }
+                }
+            }
+        }
+    }
+
+    private var themeHeader: some View {
+        Button {
+            state.toggleThemeSection()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: state.isThemeSectionExpanded ? "chevron.down" : "chevron.right")
+                    .font(DS.Text.glyph)
+                    .frame(width: 10)
+                Text("主题")
+                    .font(DS.Text.caption)
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+                if state.isAnalyzing {
+                    Text("分析中…")
+                        .font(DS.Text.caption)
+                        .foregroundStyle(.tertiary)
+                } else if let theme = state.selectedTheme {
+                    Text(theme.title)
+                        .font(DS.Text.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // 整行（含左右那 12pt 留白）都要能点。padding 本来就在 label 里面、
+        // contentShape 也在它后面，理论上已经覆盖到了；这里再对 Button 本身
+        // 声明一次热区，是为了以后有人调整布局时不会悄悄缩掉可点范围。
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(state.isThemeSectionExpanded ? "收起主题" : "展开主题（按内容分类浏览）")
+    }
+
+    /// 一条都没分析过时不摆 10 行 0，而是给一句人话 + 一个入口。
+    private var themeEmptyRow: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("还没有分析过照片内容。")
+                .font(DS.Text.caption)
+                .foregroundStyle(.secondary)
+            Button("开始分析") { state.analyzeLibrary() }
+                .buttonStyle(.link)
+                .font(DS.Text.caption)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder

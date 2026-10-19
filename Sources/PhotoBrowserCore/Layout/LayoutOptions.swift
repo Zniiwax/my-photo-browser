@@ -60,6 +60,12 @@ public struct LayoutOptions: Sendable, Equatable {
     public var canvasScale: CanvasScale = .x1
     /// 裁切焦点，0.5 = 居中。
     public var focus: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    /// 逐张的裁切位置：键是 `PhotoSource.index`（输入照片的下标）。
+    ///
+    /// 界面上「把这一张往左拖一点」就写在这里 —— `focus` 是整组共用的默认值，
+    /// 单独动过的那些用它自己的。同一个下标的照片出现多次（散落拼贴的复用）时一起动，
+    /// 因为用户拖的是「这张照片」，不是「这一格」。
+    public var focusOverrides: [Int: CGPoint] = [:]
     /// 取色区域（0–1 相对坐标）。nil = 整张。
     public var sampleRegion: CGRect?
     public var saturate: CGFloat = 1
@@ -96,6 +102,10 @@ public struct LayoutOptions: Sendable, Equatable {
     public var tiles: Int?
     public var tileGap: CGFloat = 0.06
     public var margin: CGFloat = 0.045
+    /// 逐张小图的位置微调：键是小图下标，值是相对画布的位移（画布宽高的比例）。
+    ///
+    /// 界面上把某张小图拖到别处就写在这里；没记录的按随机摆法来。
+    public var tileOffsets: [Int: CGPoint] = [:]
     /// 底图压暗程度 0–1。
     public var dim: CGFloat = 0.30
     public var background: Background = .photo
@@ -117,6 +127,11 @@ public struct LayoutOptions: Sendable, Equatable {
     public var seamColor: LayoutColor = .seam
 
     public init() {}
+
+    /// 这一张该用哪个焦点：单独调过就用它的，否则用整组默认值。
+    public func focus(forSource index: Int) -> CGPoint {
+        focusOverrides[index] ?? focus
+    }
 
     /// 各排版的规格默认值 —— 也就是「用户没提就别改」的那一组。
     public static func defaults(for kind: LayoutKind) -> LayoutOptions {

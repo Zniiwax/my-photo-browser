@@ -13,7 +13,6 @@ struct ViewerView: View {
     @State private var wantsInfoPanel: Bool
     @State private var windowWidth: CGFloat = 0
     @State private var pointerState = ViewerPointerState()
-    @State private var isLayoutPickerPresented = false
     @Environment(\.viewerTheme) private var theme
 
     init(state: AppState, item: MediaItem) {
@@ -154,6 +153,21 @@ struct ViewerView: View {
                 help: "图片信息（I）",
                 action: toggleInfoPanel)
 
+            // 用 AI 改这一张。打开的是同一个工作台，只是队列里只有它一张。
+            Button {
+                state.openAIStudio(with: [item])
+            } label: {
+                Image(systemName: "wand.and.stars")
+                    .font(DS.Text.primaryEmphasis)
+                    // 和排版、删除同一档：这是动作按钮，不是开关。
+                    .foregroundStyle(theme.primary)
+                    .frame(width: 26, height: 26)
+                    .background(theme.circle, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("AI 编辑")
+            .help("用 AI 改这一张")
+
             // 用当前这一张做版式图。要多张就回瀑布流先选好 —— 两条路径各管一件事。
             //
             // 这里必须是普通 Button，不能是 Menu：Menu 走 .borderlessButton 样式时
@@ -163,7 +177,7 @@ struct ViewerView: View {
             // 图标家族，而且三个方块大小不一、互相错开，构图本身就不对称；
             // photo.artframe 的内芯重心偏下，小尺寸下也不够端正。
             Button {
-                isLayoutPickerPresented = true
+                model.isLayoutPickerPresented = true
             } label: {
                 Image(systemName: "square.grid.2x2")
                     .font(DS.Text.primaryEmphasis)
@@ -178,9 +192,9 @@ struct ViewerView: View {
             // square.grid.2x2 的系统自带名称是「网格视图」，对读屏来说是错的语义。
             .accessibilityLabel("排版")
             .help("用这一张做版式图")
-            .popover(isPresented: $isLayoutPickerPresented, arrowEdge: .bottom) {
+            .popover(isPresented: $model.isLayoutPickerPresented, arrowEdge: .bottom) {
                 LayoutPickerList(availableCount: 1) { kind in
-                    isLayoutPickerPresented = false
+                    model.isLayoutPickerPresented = false
                     state.openLayoutStudio(with: [item], kind: kind)
                 }
             }
@@ -328,6 +342,7 @@ struct ViewerView: View {
         monitor.onToggleInfo = { toggleInfoPanel() }
         monitor.onDelete = { state.deleteFromContext() }
         monitor.isPointerOverPanel = { pointerState.isOverPanel }
+        monitor.isPopoverOpen = { model.isLayoutPickerPresented }
         monitor.onScrollZoom = { delta in
             guard !model.isVideo else { return }
             model.applyZoomDelta(delta)

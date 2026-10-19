@@ -10,6 +10,12 @@ struct LayoutStudioView: View {
     @StateObject private var model: LayoutStudioModel
     @State private var isPickerPresented = false
     @State private var isColorPopoverPresented = false
+    /// 正在拖的那张照片（起点几何），nil = 这一下不是拖动照片。
+    @State private var photoDrag: LayoutStudioModel.PhotoDrag?
+    /// 正在拖的那张小图（散落拼贴的自由摆位）。
+    @State private var tileDrag: LayoutStudioModel.TileDrag?
+    /// 这一段拖动已经开始 —— 命中与否都记，免得每帧都重新命中一次。
+    @State private var isDraggingPhoto = false
     @Environment(\.dismiss) private var dismiss
     /// sheet 的尺寸，只在第一次构建时算一次。
     private let sheetSize = LayoutStudioView.preferredSheetSize()
@@ -255,7 +261,11 @@ struct LayoutStudioView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
-                if model.isPickingColor { pickingLayer }
+                if model.isPickingColor {
+                    pickingLayer
+                } else if model.preview != nil {
+                    photoDragLayer
+                }
             }
 
             if model.outputs.count > 1 {
@@ -326,11 +336,19 @@ struct LayoutStudioView: View {
                 model.export()
             } label: {
                 Label(
-                    model.outputCount > 1 ? "导出 \(model.outputCount) 张" : "导出",
+                    exportButtonTitle,
                     systemImage: "square.and.arrow.down")
             }
-            .disabled(model.outputs.isEmpty)
-            .help("导出到 \(model.exportDirectory.path)")
+            .disabled(model.outputs.isEmpty && !model.shouldStreamExport)
+            .help(model.shouldStreamExport
+                  ? "这批有 \(model.materials.count) 张，超过一次留在内存里的上限 —— 会改成「出一张写一张」，不逐张预览"
+                  : "导出到 \(model.exportDirectory.path)")
+
+            if let progress = model.streamingExportProgress {
+                Text("已写 \(progress.done)/\(progress.total)")
+                    .font(DS.Text.captionNumber)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 48)
@@ -338,6 +356,14 @@ struct LayoutStudioView: View {
     }
 
     // MARK: - 右：排版与参数
+
+    /// 导出按钮上的字。超过内存上限的那一批会改成流式，按钮上直接写出来。
+    private var exportButtonTitle: String {
+        if model.shouldStreamExport {
+            return "流式导出 \(model.materials.count) 张"
+        }
+        return model.outputCount > 1 ? "导出 \(model.outputCount) 张" : "导出"
+    }
 
     private var optionsPane: some View {
         ScrollView {
@@ -386,6 +412,24 @@ struct LayoutStudioView: View {
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
                         }
+                        }
+
+                        if model.canMovePhotos || model.canMoveTiles {
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(model.canMoveTiles
+                                     ? "拖动小图挪位置 · 按住 ⌥ 拖动换照片的裁切"
+                                     : "在预览上拖动照片，换它露出来的那一块")
+                                    .font(DS.Text.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                if model.hasManualFocus {
+                                    Button("重置位置") { model.resetPhotoFocus() }
+                                        .buttonStyle(.link)
+                                        .font(DS.Text.caption)
+                                        .fixedSize()
+                                }
+                            }
                         }
                     }
                 }
@@ -468,7 +512,12 @@ struct LayoutStudioView: View {
     @ViewBuilder
     private var kindOptions: some View {
         if let role = model.colorRoleTitle {
+            // 色带拉到 0 就看不见那条带子了，颜色自然也改不出效果 —— 置灰说清楚，
+            // 免得当成「选了色没反应」。
+            let bandHidden = model.kind == .threeBand && model.options.midRatio <= 0.0001
             colorRow(role)
+                .disabled(bandHidden)
+                .opacity(bandHidden ? 0.45 : 1)
         }
         switch model.kind {
         case .colorBlockSingle:
@@ -479,11 +528,12 @@ struct LayoutStudioView: View {
             slider("底图压暗", value: $model.options.dim, range: 0...0.7, format: percent)
             slider("四周留白", value: $model.options.margin, range: 0.01...0.10, format: percent)
             stepper("小图数量", value: Binding(
-                get: { model.options.tiles ?? min(6, max(2, model.materials.count - 1)) },
-                set: { model.options.tiles = $0 }), range: 2...6)
+                get: { min(model.options.tiles ?? model.maxTileCount, model.maxTileCount) },
+                set: { model.setTileCount($0) }), range: 1...model.maxTileCount)
         case .threeBand:
             slider("小图条高度", value: $model.options.topRatio, range: 0.10...0.35, format: percent)
-            slider("色带高度", value: $model.options.midRatio, range: 0.05...0.30, format: percent)
+            // 0 是合法值：就是不要这条色带，小图条和大图直接相接。
+            slider("色带高度", value: $model.options.midRatio, range: 0...0.30, format: percent)
         case .filmstrip:
             slider("条缝", value: $model.options.seamRatio, range: 0.005...0.06, format: percent)
             stepper("条数", value: $model.options.frames, range: 1...5)
@@ -923,8 +973,26 @@ struct LayoutStudioView: View {
     }
 
     /// 预览上的点 → 画布像素坐标。
-    /// 预览是按 fit 缩放显示的，还要扣掉显示图片时留的 20pt 内边距。
     private func canvasPoint(from location: CGPoint, canvas: CGSize, viewport: CGSize) -> CGPoint? {
+        guard let mapping = canvasMapping(canvas: canvas, viewport: viewport) else { return nil }
+        let point = CGPoint(
+            x: (location.x - mapping.origin.x) / mapping.scale,
+            y: (location.y - mapping.origin.y) / mapping.scale)
+        guard point.x >= 0, point.y >= 0,
+              point.x <= canvas.width, point.y <= canvas.height else { return nil }
+        return point
+    }
+
+    /// 预览的显示几何：画布左上角在视图里的位置 + 缩放比。
+    ///
+    /// 预览是按 fit 缩放显示的，还要扣掉显示图片时留的 20pt 内边距。
+    /// 拖动要知道那个缩放比，才能把「拖了多少点」换算成画布像素。
+    private struct CanvasMapping {
+        let origin: CGPoint
+        let scale: CGFloat
+    }
+
+    private func canvasMapping(canvas: CGSize, viewport: CGSize) -> CanvasMapping? {
         let padding: CGFloat = 20
         guard canvas.width > 1, canvas.height > 1 else { return nil }
         let available = CGSize(
@@ -932,17 +1000,58 @@ struct LayoutStudioView: View {
             height: max(1, viewport.height - padding * 2))
         let scale = min(available.width / canvas.width, available.height / canvas.height)
         guard scale > 0 else { return nil }
-
         let displayed = CGSize(width: canvas.width * scale, height: canvas.height * scale)
-        let origin = CGPoint(
-            x: (viewport.width - displayed.width) / 2,
-            y: (viewport.height - displayed.height) / 2)
-        let point = CGPoint(
-            x: (location.x - origin.x) / scale,
-            y: (location.y - origin.y) / scale)
-        guard point.x >= 0, point.y >= 0,
-              point.x <= canvas.width, point.y <= canvas.height else { return nil }
-        return point
+        return CanvasMapping(
+            origin: CGPoint(
+                x: (viewport.width - displayed.width) / 2,
+                y: (viewport.height - displayed.height) / 2),
+            scale: scale)
+    }
+
+    // MARK: - 拖动照片，调裁切位置
+
+    /// 在预览上按住照片拖：换它在格子里露出来的那块。
+    ///
+    /// 散落拼贴里这个手势归「挪小图」（那里的格子是自由摆的，挪位置才是用户想干的事），
+    /// 想调裁切就按住 ⌥ —— 别的排版格子是定死的，拖动就是调裁切。
+    private var photoDragLayer: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 1)
+                        .onChanged { value in
+                            guard let canvas = model.currentPlan?.canvasSize,
+                                  let mapping = canvasMapping(
+                                    canvas: canvas, viewport: proxy.size) else { return }
+                            if !isDraggingPhoto {
+                                isDraggingPhoto = true
+                                let optionDown = NSEvent.modifierFlags.contains(.option)
+                                let start = canvasPoint(
+                                    from: value.startLocation, canvas: canvas, viewport: proxy.size)
+                                // 起点落在哪张上，这一段拖动就只动那一张。
+                                if !optionDown, let start,
+                                   let tile = model.tileDrag(atCanvasPoint: start) {
+                                    tileDrag = tile
+                                } else if let start {
+                                    photoDrag = model.photoDrag(atCanvasPoint: start)
+                                }
+                            }
+                            let delta = CGSize(
+                                width: value.translation.width / mapping.scale,
+                                height: value.translation.height / mapping.scale)
+                            if let tileDrag {
+                                model.updateTileDrag(tileDrag, totalCanvasDelta: delta)
+                            } else if let photoDrag {
+                                model.updatePhotoDrag(photoDrag, totalCanvasDelta: delta)
+                            }
+                        }
+                        .onEnded { _ in
+                            photoDrag = nil
+                            tileDrag = nil
+                            isDraggingPhoto = false
+                        })
+        }
     }
 
     // MARK: - 通用控件
