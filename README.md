@@ -725,7 +725,7 @@ swift Scripts/GenerateIcon.swift --classic  # 传统 macOS 14/15 风格（自带
 | --- | --- |
 | 拖拽文件夹 / 原生选择文件夹 | `RootView.onDrop`、`AppState.chooseFolder`（NSOpenPanel） |
 | 递归扫描子目录 | `MediaScanner`（自然排序、跳过隐藏文件与 App 包、不跟随符号链接） |
-| JPG / PNG / HEIC / RAW / 视频 | `SupportedFormats`、`MediaMetadataReader`（ImageIO + AVFoundation） |
+| JPG / PNG / HEIC / HEIF / HIF / RAW / 视频 | `SupportedFormats`、`MediaMetadataReader`（ImageIO + AVFoundation） |
 | Masonry 瀑布流、保持原始比例不裁剪 | `MasonryLayoutEngine` + `GalleryView`（每列一条 LazyVStack） |
 | Hover 轻量信息、RAW / 视频标识与时长 | `PhotoCell`、`VideoBadge` |
 | 沉浸式查看器：缩放 / 平移 / 上一张下一张 / ESC | `ViewerView`、`ZoomableImageView`、`ViewerKeyMonitor` |

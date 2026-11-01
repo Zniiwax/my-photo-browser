@@ -6,6 +6,7 @@ final class SupportedFormatsTests: XCTestCase {
     func testKindDetection() {
         XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/IMG_1.JPG")), .photo)
         XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/IMG_1.HEIC")), .photo)
+        XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/DSC02715.HIF")), .photo)
         XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/IMG_1.CR3")), .raw)
         XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/IMG_1.dng")), .raw)
         XCTAssertEqual(SupportedFormats.kind(for: URL(fileURLWithPath: "/a/clip.MOV")), .video)

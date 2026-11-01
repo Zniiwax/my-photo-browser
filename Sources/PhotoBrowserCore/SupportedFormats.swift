@@ -6,7 +6,7 @@ public enum SupportedFormats {
 
     /// 普通位图格式。
     public static let imageExtensions: Set<String> = [
-        "jpg", "jpeg", "jpe", "png", "heic", "heif",
+        "jpg", "jpeg", "jpe", "png", "heic", "heif", "hif",
         "tif", "tiff", "gif", "bmp", "jp2", "j2k", "webp", "avif"
     ]
 
