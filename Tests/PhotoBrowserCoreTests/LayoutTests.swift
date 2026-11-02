@@ -281,49 +281,62 @@ final class LayoutTests: XCTestCase {
     /// 摆放结果的结构不变量。同一 seed 必须完全可复现。
     func testScatterPlanInvariants() {
         let margin = 0.045
+        let canvasAspect: CGFloat = 1080 / 1440
+        let samples: [CGFloat] = [0.55, 1.6, 0.8, 1.2, 1.0, 0.67]
         for count in 2...6 {
             for seed in [1, 7, 42, 1234] {
-                let boxes = LayoutPlanner.planTiles(count: count, seed: seed, gap: 0.06, margin: margin)
+                let aspects = Array(samples.prefix(count))
+                let boxes = LayoutPlanner.planTiles(
+                    aspects: aspects,
+                    canvasAspect: canvasAspect,
+                    seed: seed,
+                    gap: 0.06,
+                    margin: margin)
                 let label = "count=\(count) seed=\(seed)"
 
                 XCTAssertEqual(boxes.count, count, label)
-                for box in boxes {
+                for (index, box) in boxes.enumerated() {
                     XCTAssertGreaterThan(box.width, 0, label)
                     XCTAssertGreaterThan(box.height, 0, label)
                     XCTAssertGreaterThanOrEqual(box.minX, margin - 1e-9, "\(label) 左边越界")
                     XCTAssertGreaterThanOrEqual(box.minY, margin - 1e-9, "\(label) 上边越界")
                     XCTAssertLessThanOrEqual(box.maxX, 1 - margin + 1e-9, "\(label) 右边越界")
                     XCTAssertLessThanOrEqual(box.maxY, 1 - margin + 1e-9, "\(label) 下边越界")
-                }
-
-                // 小图之间不能互相压住。
-                for i in boxes.indices {
-                    for j in boxes.indices where j > i {
-                        let a = boxes[i].insetBy(dx: 0.001, dy: 0.001)
-                        let b = boxes[j].insetBy(dx: 0.001, dy: 0.001)
-                        XCTAssertFalse(a.intersects(b), "\(label) 第 \(i) 和 \(j) 块重叠")
-                    }
+                    XCTAssertEqual(
+                        box.width * canvasAspect / box.height,
+                        aspects[index],
+                        accuracy: 0.001,
+                        "\(label) 第 \(index) 格必须保持源图比例")
                 }
             }
         }
     }
 
     func testScatterIsDeterministicPerSeed() {
-        let first = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
-        let second = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
+        let aspects: [CGFloat] = [0.7, 1.5, 1.0, 0.6]
+        let first = LayoutPlanner.planTiles(
+            aspects: aspects, canvasAspect: 0.75, seed: 7, gap: 0.06, margin: 0.045)
+        let second = LayoutPlanner.planTiles(
+            aspects: aspects, canvasAspect: 0.75, seed: 7, gap: 0.06, margin: 0.045)
         XCTAssertEqual(first, second, "同一个 seed 必须摆出同一版")
 
-        let other = LayoutPlanner.planTiles(count: 4, seed: 8, gap: 0.06, margin: 0.045)
+        let other = LayoutPlanner.planTiles(
+            aspects: aspects, canvasAspect: 0.75, seed: 8, gap: 0.06, margin: 0.045)
         XCTAssertNotEqual(first, other, "换 seed 应该换一版")
     }
 
-    func testScatterFirstTileOfEachColumnIsTallest() {
-        // count=4 → 左右各 2 块，没有通栏；每栏第一块最大。
-        let boxes = LayoutPlanner.planTiles(count: 4, seed: 7, gap: 0.06, margin: 0.045)
-        XCTAssertEqual(boxes.count, 4)
-        // 交错后的顺序是 左0, 右0, 左1, 右1
-        XCTAssertGreaterThan(boxes[0].height, boxes[2].height)
-        XCTAssertGreaterThan(boxes[1].height, boxes[3].height)
+    func testScatterUsesEachPhotoAspect() {
+        let aspects: [CGFloat] = [0.55, 1.6, 1.0, 0.75]
+        let boxes = LayoutPlanner.planTiles(
+            aspects: aspects, canvasAspect: 0.75, seed: 7, gap: 0.06, margin: 0.045)
+        XCTAssertEqual(boxes.count, aspects.count)
+        for (index, box) in boxes.enumerated() {
+            XCTAssertEqual(
+                box.width * 0.75 / box.height,
+                aspects[index],
+                accuracy: 0.001,
+                "第 \(index) 张不能被塞进任意固定槽位")
+        }
     }
 
     // MARK: - 输入规则

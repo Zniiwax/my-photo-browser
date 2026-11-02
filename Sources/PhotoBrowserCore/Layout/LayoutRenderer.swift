@@ -66,7 +66,12 @@ public enum LayoutRenderer {
 
             case .photo(let source, let rect, let focus):
                 guard let image = resolve(source, in: sources) else { continue }
-                drawCover(image, in: rect, focus: focus, context: context)
+                if plan.kind == .scatterCollage,
+                   plan.tileIndex(forRect: rect) != nil {
+                    drawContain(image, in: rect, context: context)
+                } else {
+                    drawCover(image, in: rect, focus: focus, context: context)
+                }
 
             case .dimmedPhoto(let source, let rect, let focus, let amount):
                 guard let image = resolve(source, in: sources) else { continue }
@@ -134,6 +139,27 @@ public enum LayoutRenderer {
             image,
             in: placement.drawRect,
             context: context)
+        context.restoreGState()
+    }
+
+    /// 等比完整放进 `rect`。散落拼贴的照片卡已经按源图比例生成，
+    /// 这里再走 contain 是为了把「不变形、不裁切」保证在最终绘制层。
+    static func drawContain(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        let sourceWidth = CGFloat(image.width)
+        let sourceHeight = CGFloat(image.height)
+        guard sourceWidth > 0, sourceHeight > 0, rect.width > 0, rect.height > 0 else {
+            return
+        }
+        let scale = min(rect.width / sourceWidth, rect.height / sourceHeight)
+        let drawRect = CGRect(
+            x: rect.midX - sourceWidth * scale / 2,
+            y: rect.midY - sourceHeight * scale / 2,
+            width: sourceWidth * scale,
+            height: sourceHeight * scale)
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .high
+        BlockColorSampler.drawUpright(image, in: drawRect, context: context)
         context.restoreGState()
     }
 

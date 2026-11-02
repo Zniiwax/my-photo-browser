@@ -73,11 +73,37 @@ final class ScatterPlacementTests: XCTestCase {
         // 一格也不能小到看不清：至少占画布的四成半。
         let rect = plan.tileRects[0]
         XCTAssertGreaterThan(rect.width, CGFloat(plan.width) * 0.45)
-        XCTAssertGreaterThan(rect.height, CGFloat(plan.height) * 0.40)
+        XCTAssertGreaterThan(rect.height, CGFloat(plan.height) * 0.25)
+        XCTAssertEqual(
+            rect.width / rect.height,
+            CGFloat(images[1].width) / CGFloat(images[1].height),
+            accuracy: 0.01,
+            "小图必须保持原图比例")
         XCTAssertGreaterThanOrEqual(rect.minX, 0, "整格都在画布里")
         XCTAssertGreaterThanOrEqual(rect.minY, 0)
         XCTAssertLessThanOrEqual(rect.maxX, CGFloat(plan.width))
         XCTAssertLessThanOrEqual(rect.maxY, CGFloat(plan.height))
+    }
+
+    func testScatterTilesKeepTheirSourceAspectRatios() throws {
+        let images = [
+            solid(1200, 800),
+            solid(800, 1200),
+            solid(1600, 900),
+            solid(1000, 1000)
+        ]
+        let plan = try XCTUnwrap(
+            plan(options: LayoutOptions.defaults(for: .scatterCollage), images: images))
+
+        XCTAssertEqual(plan.tileRects.count, plan.sourceIndices.count)
+        for (tileIndex, rect) in plan.tileRects.enumerated() {
+            let image = images[plan.sourceIndices[tileIndex]]
+            XCTAssertEqual(
+                rect.width / rect.height,
+                CGFloat(image.width) / CGFloat(image.height),
+                accuracy: 0.01,
+                "第 \(tileIndex) 张散落图片不能拉伸或裁切")
+        }
     }
 
     /// 拖动要能从「图层」认出「这是第几张小图」—— 底图也占满整个画布，光看下标分不出来。

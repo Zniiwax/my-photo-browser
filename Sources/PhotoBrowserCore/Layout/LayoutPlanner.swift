@@ -189,7 +189,14 @@ public enum LayoutPlanner {
         let count = max(1, min(available, options.tiles ?? available))
         let pool = Array(tiles.prefix(count))
         let boxes = planTiles(
-            count: count,
+            aspects: pool.map { source in
+                let image = sources[source.index]
+                let crop = source.crop?.intersection(
+                    CGRect(x: 0, y: 0, width: image.width, height: image.height)) ?? CGRect(
+                        x: 0, y: 0, width: image.width, height: image.height)
+                return crop.width / max(1, crop.height)
+            },
+            canvasAspect: CGFloat(width) / max(1, CGFloat(height)),
             seed: options.seed,
             gap: Double(options.tileGap),
             margin: Double(options.margin))
@@ -518,79 +525,63 @@ public enum LayoutPlanner {
 
     // MARK: - 散落拼贴的摆放
 
-    /// 左右两栏交错 + （3 张以上时）底部一张通栏，整体铺满画布。
-    /// 返回相对坐标（0–1），和 Python 版 `plan_tiles` 结构一致。
-    static func planTiles(count: Int, seed: Int, gap: Double, margin: Double) -> [CGRect] {
+    /// 每张照片先按自己的宽高比定型，再放到错开的散点上。
+    ///
+    /// 返回相对画布的坐标（0–1）。`canvasAspect` 用来抵消画布本身的宽高比，
+    /// 保证映射到像素画布后，每一格的宽高比仍然等于源照片。
+    static func planTiles(
+        aspects: [CGFloat],
+        canvasAspect: CGFloat,
+        seed: Int,
+        gap: Double,
+        margin: Double
+    ) -> [CGRect] {
+        guard !aspects.isEmpty else { return [] }
         var random = SeededRandom(seed: seed)
         let available = 1 - 2 * margin
+        let safeCanvasAspect = max(0.2, canvasAspect)
+        let count = aspects.count
 
-        // 只有一张小图：不硬拆成两栏 —— 一张偏大的、随机偏一侧的图更像拼贴，
-        // 也不会把照片压进又细又长的框里。
-        if count <= 1 {
-            let width = available * random.uniform(0.60, 0.70)
-            let height = available * random.uniform(0.50, 0.60)
-            return [CGRect(
-                x: margin + (available - width) * random.uniform(0.12, 0.88),
-                y: margin + (available - height) * random.uniform(0.12, 0.88),
-                width: width,
-                height: height)]
-        }
-
-        let columnGap = available * random.uniform(0.045, 0.075)
-        let leftWidth = available * random.uniform(0.50, 0.58)
-        let rightWidth = available - leftWidth - columnGap
-
-        let spanning = count >= 3 ? 1 : 0
-        let body = count - spanning
-        let leftCount = (body + 1) / 2
-        let rightCount = body - leftCount
-
-        let spanHeight = spanning == 1 ? available * random.uniform(0.26, 0.33) : 0
-        let bodyHeight = available - spanHeight - (spanning == 1 ? gap : 0)
-
-        var columns: [[CGRect]] = []
-        let columnSpecs: [(CGFloat, Double, Int)] = [
-            (margin, leftWidth, leftCount),
-            (margin + leftWidth + columnGap, rightWidth, rightCount)
+        // 数量越多，单张面积越小；但始终按原比例塑形，不接受任意纵横槽位。
+        let targetAreas: [Double] = [0.32, 0.20, 0.17, 0.14, 0.12, 0.10]
+        let targetArea = available * available *
+            targetAreas[min(count - 1, targetAreas.count - 1)]
+        let anchorRows: [[(Double, Double)]] = [
+            [(0.38, 0.36)],
+            [(0.06, 0.05), (0.82, 0.88)],
+            [(0.04, 0.05), (0.84, 0.25), (0.20, 0.84)],
+            [(0.04, 0.04), (0.82, 0.10), (0.12, 0.78), (0.72, 0.82)],
+            [(0.03, 0.03), (0.80, 0.04), (0.05, 0.48), (0.66, 0.46), (0.34, 0.86)],
+            [(0.02, 0.03), (0.80, 0.02), (0.12, 0.34),
+             (0.72, 0.34), (0.02, 0.82), (0.74, 0.78)]
         ]
-        for (x, columnWidth, n) in columnSpecs {
-            var tiles: [CGRect] = []
-            if n > 0 {
-                let usable = bodyHeight - Double(n - 1) * gap
-                var weights = (0..<n).map { _ in random.uniform(0.85, 1.15) }
-                // 每栏第一张最大。
-                weights[0] = weights.max() ?? 1
-                let total = weights.reduce(0, +)
-                var y = margin
-                for weight in weights {
-                    let height = usable * weight / total
-                    tiles.append(CGRect(x: x, y: y, width: columnWidth, height: height))
-                    y += height + gap
-                }
-            }
-            columns.append(tiles)
-        }
+        let anchors = anchorRows[min(count - 1, anchorRows.count - 1)]
+        let jitter = min(0.035, max(0, gap) * 0.45)
 
-        // 左右交错，读图顺序更自然。
-        var boxes: [CGRect] = []
-        let depth = max(columns[0].count, columns[1].count)
-        for index in 0..<depth {
-            for column in columns where index < column.count {
-                boxes.append(column[index])
-            }
-        }
+        return aspects.enumerated().map { index, sourceAspect in
+            let aspect = min(8, max(0.125, sourceAspect))
+            let normalizedAspect = aspect / safeCanvasAspect
+            let variance = random.uniform(0.94, 1.06)
+            var width = sqrt(targetArea * variance * normalizedAspect)
+            var height = targetArea * variance / max(1e-6, width)
 
-        if spanning == 1 {
-            let width = available * random.uniform(0.44, 0.58)
-            let jittered = (1 - width) / 2 + random.uniform(-0.05, 0.05)
-            let x = max(margin, min(1 - margin - width, jittered))
-            boxes.append(CGRect(
-                x: x,
-                y: margin + bodyHeight + gap,
-                width: width,
-                height: spanHeight))
+            let maxExtent = available * 0.76
+            if width > maxExtent {
+                width = maxExtent
+                height = width / normalizedAspect
+            }
+            if height > maxExtent {
+                height = maxExtent
+                width = height * normalizedAspect
+            }
+
+            let anchor = anchors[index % anchors.count]
+            let anchorX = anchor.0 + random.uniform(-jitter, jitter)
+            let anchorY = anchor.1 + random.uniform(-jitter, jitter)
+            let x = margin + (available - width) * min(1, max(0, anchorX))
+            let y = margin + (available - height) * min(1, max(0, anchorY))
+            return CGRect(x: x, y: y, width: width, height: height)
         }
-        return boxes
     }
 }
 
