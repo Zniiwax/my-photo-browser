@@ -1,6 +1,6 @@
 import Foundation
 
-/// 扩展名清单：照搬 camera-organizer 的 `media_types.py` 默认值。
+/// 扩展名清单：沿用 camera-organizer 的默认值。
 ///
 /// 单独放一个类型，是为了让「哪些算照片」这件事只有一处定义；
 /// 以后要加格式，只改这里。

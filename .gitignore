@@ -23,7 +23,7 @@ Fixtures/
 # 子任务用的临时构建目录
 .build-*/
 
-# Python（camera-organizer）
+# Python（防止将来引入脚本工具时误提交）
 __pycache__/
 *.pyc
 .pytest_cache/

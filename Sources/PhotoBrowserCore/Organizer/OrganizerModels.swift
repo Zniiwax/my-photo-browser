@@ -4,7 +4,7 @@ import Foundation
 
 /// 媒体大类：照片 / 视频 / 附属文件 / 其它。
 ///
-/// 只按扩展名判定（照搬 camera-organizer 的 `media_types.py`）：
+/// 只按扩展名判定（沿用 camera-organizer 的扩展名清单）：
 /// 快、可预期，也不怕文件损坏。
 public enum OrganizerKind: String, Codable, Sendable, CaseIterable {
     case photo, video, sidecar, other
@@ -133,7 +133,7 @@ public struct OrganizerOptions: Sendable, Equatable {
     /// 整理日志目录名（相对归档根目录）。
     public var reportDir: String
 
-    /// 默认值照搬 camera-organizer 的 `OrganizeOptions`。
+    /// 默认值沿用 camera-organizer 的 OrganizeOptions。
     public init(
         dest: URL,
         layout: OrganizerLayout = .day,
