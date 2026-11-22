@@ -6,6 +6,16 @@ import PhotoBrowserCore
 struct ViewerInfoPanel: View {
     let item: MediaItem
     let details: MediaDetails?
+    /// 这张打了几星（0 = 没打）。
+    var rating: Int = 0
+    /// 点星星改评分。
+    var onRate: ((Int) -> Void)? = nil
+    /// 同组文件（RAW / 压缩 RAW）。
+    var companions: [CompanionIndex.Companion] = []
+    /// 「删掉同组的 RAW」。
+    var onDeleteCompanions: (() -> Void)? = nil
+    /// 这一张是不是「孤儿 RAW」（同组的压缩 RAW 已经不在了）。
+    var isOrphanRaw: Bool = false
     @Environment(\.viewerTheme) private var theme
 
     static let width: CGFloat = 296
@@ -20,6 +30,18 @@ struct ViewerInfoPanel: View {
                             .foregroundStyle(theme.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 2)
+                    }
+
+                    // 星星**常驻**：没打星的时候也得能打 ——
+                    // 隐藏起来的话，大图里就没法给这张打分，只能回网格。
+                    ratingRow
+
+                    if !companions.isEmpty {
+                        companionSection
+                    }
+
+                    if isOrphanRaw {
+                        orphanNotice
                     }
 
                     ForEach(sections) { section in
@@ -59,6 +81,107 @@ struct ViewerInfoPanel: View {
     }
 
     // MARK: - 行内容
+
+    /// 打星的标记：详情栏里要一眼看出这张是几星。
+    ///
+    /// 之前只有网格角标和检视器有，这里（大图右侧的信息栏）没有 ——
+    /// 挑片时人在大图里翻，星级信息却要回到网格才看得到。
+    private var ratingRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("评分")
+                .font(DS.Text.captionEmphasis)
+                .foregroundStyle(theme.secondary)
+                .textCase(.uppercase)
+                .tracking(0.6)
+            ratingBadge
+        }
+    }
+
+    private var ratingBadge: some View {
+        HStack(spacing: 6) {
+            ForEach(1...5, id: \.self) { index in
+                Image(systemName: index <= rating ? "star.fill" : "star")
+                    .font(.system(size: 12))
+                    .foregroundStyle(index <= rating ? Color.yellow : theme.faint)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard let onRate else { return }
+                        // 再点一次同样的星 = 取消打分（和检视器的行为一致）。
+                        onRate(index == rating ? 0 : index)
+                    }
+            }
+            Spacer(minLength: 0)
+        }
+        .help(rating > 0 ? "已打 \(rating) 星（点星星可改）" : "点星星打分")
+    }
+
+    /// 「孤儿 RAW」提示：同组的压缩 RAW 已经不在了。
+    ///
+    /// 挑片时删了 HIF，RAW 就留下了 —— 这一行告诉用户「它另一半没了」，
+    /// 而不是让人以为 App 认不出来。批量清理走菜单「清理孤儿 RAW…」。
+    private var orphanNotice: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(DS.Text.caption)
+                    .foregroundStyle(.orange)
+                Text("孤儿 RAW")
+                    .font(DS.Text.captionEmphasis)
+                    .foregroundStyle(theme.primary)
+            }
+            Text("同组的压缩 RAW 已经不在了（多半是挑片时删掉了）。菜单「清理孤儿 RAW…」能一次清掉这一批。")
+                .font(DS.Text.caption)
+                .foregroundStyle(theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 同组文件：同一张照片的 RAW / 压缩 RAW。
+    ///
+    /// 挑片时删了 HIF（或删了打星的那张），RAW 就留下了 ——
+    /// 这里把另一半摆出来，一键就能一起清掉。
+    private var companionSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("同组文件")
+                .font(DS.Text.captionEmphasis)
+                .foregroundStyle(theme.secondary)
+                .textCase(.uppercase)
+                .tracking(0.6)
+            ForEach(companions) { companion in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(companion.item.fileName)
+                            .font(DS.Text.secondary)
+                            .foregroundStyle(theme.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Text(companion.relation.label)
+                            .font(DS.Text.caption)
+                            .foregroundStyle(theme.faint)
+                    }
+                    // 同伴在**哪个文件夹**里 —— 挑片的人要知道「RAW 那边的文件」具体在哪，
+                    // 不然看到一串文件名还是得自己去找。
+                    HStack(spacing: 6) {
+                        Text(companion.item.url.deletingLastPathComponent().lastPathComponent)
+                            .font(DS.Text.caption)
+                            .foregroundStyle(theme.faint)
+                        Spacer(minLength: 0)
+                        Text(MediaFormat.bytes(companion.item.fileSize))
+                            .font(DS.Text.caption)
+                            .foregroundStyle(theme.faint)
+                    }
+                }
+            }
+            if let onDeleteCompanions {
+                Button("删掉同组的 \(companions.count) 个文件", action: onDeleteCompanions)
+                    .buttonStyle(.link)
+                    .font(DS.Text.caption)
+                    .padding(.top, 2)
+                    .help("移到废纸篓，可以撤销")
+            }
+        }
+    }
 
     private struct Row: Identifiable {
         let label: String

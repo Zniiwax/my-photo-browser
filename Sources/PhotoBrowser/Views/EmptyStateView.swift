@@ -44,6 +44,17 @@ struct EmptyStateView: View {
                     .buttonStyle(.link)
                     .padding(.top, 2)
                 }
+
+                // 还没打开工作区，也可以直接整理一个文件夹 ——
+                // 「把一堆导出的文件放一起分好类」是不需要先建立工作区的。
+                Button {
+                    state.openOrganizer()
+                } label: {
+                    Text("或者整理一个文件夹…")
+                        .font(DS.Text.primary)
+                }
+                .buttonStyle(.link)
+                .padding(.top, 2)
             }
 
             Spacer()

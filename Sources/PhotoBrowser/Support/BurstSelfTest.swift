@@ -53,6 +53,11 @@ enum BurstSelfTest {
             .filter { $0.captureDate != nil && features[$0.id] != nil }
             .sorted { ($0.captureDate ?? .distantPast) < ($1.captureDate ?? .distantPast) }
 
+        // 拍摄单元：同一张照片的多个格式（RAW / 压缩 RAW / JPEG）折叠成一个。
+        // 判重是在单元之间做的 —— 否则每一组「同一张的两个格式」都会被当成重复。
+        let shotIndex = ShotIndex(items: items)
+        print("拍摄单元：\(items.count) 个文件 → \(shotIndex.shots.count) 个单元")
+
         // 相邻两张的时间间隔分布 —— 先看清楚"这个库到底有没有连拍"。
         var gaps: [TimeInterval] = []
         for index in 1..<sorted.count {
@@ -164,6 +169,15 @@ enum BurstSelfTest {
         nearest.sort { $0.distance < $1.distance }
         let missed = nearest.filter { !burstPairs.contains("\($0.a.id)|\($0.b.id)") }
         print("画面距离 < 0.45 的配对：\(nearest.count) 对，其中连拍没抓到的 \(missed.count) 对")
+        // 说明一下「没抓到」里混着两类东西，别误读：
+        // - **同一张照片的多个格式**（RAW ↔ 压缩 RAW）：故意不算连拍，它们是同一张；
+        // - **隔得久一点的重复**：时间窗口之外，本来就抓不到。
+        let sameShotPairs = missed.filter { pair in
+            let shotA = shotIndex.shotID(for: pair.a)
+            let shotB = shotIndex.shotID(for: pair.b)
+            return shotA != nil && shotA == shotB
+        }
+        print("  其中「同一张的不同格式」：\(sameShotPairs.count) 对（按设计不算连拍）")
         for window in [3.0, 10.0, 30.0, 60.0, 120.0, 300.0] {
             let bucket = missed.filter { pair in
                 abs((pair.a.captureDate ?? .distantPast)

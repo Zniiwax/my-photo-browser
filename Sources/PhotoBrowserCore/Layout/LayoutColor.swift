@@ -57,6 +57,8 @@ public struct LayoutColor: Sendable, Equatable {
     public static let gradientTop = LayoutColor(red: 0x0E, green: 0x0E, blue: 0x0E)
     /// 散落拼贴渐变底的下端（Python 版 `--bg-bottom` 默认 `#B8B8B8`）。
     public static let gradientBottom = LayoutColor(red: 0xB8, green: 0xB8, blue: 0xB8)
+    /// 画布底色（PhotoLayout-mini 的 `PAPER`）。长图拼接的段缝就是这个颜色。
+    public static let paper = LayoutColor(red: 0xF2, green: 0xF1, blue: 0xED)
 
     /// 按 HSV 微调：两个倍数都是 1.0 时原样返回。
     /// 用来从主色派生一组同族色（更亮 / 更暗 / 更浓 / 更淡）。

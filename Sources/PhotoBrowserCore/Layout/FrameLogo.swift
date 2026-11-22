@@ -224,19 +224,23 @@ public struct FrameLogoPlacement: Sendable, Equatable {
     public var opacity: CGFloat
     /// 旋转角度（度）。竖条里的横向字标会转 90° 顺着条子读。
     public var rotation: CGFloat
+    /// 落在哪条带上。避让逻辑只看下留白那条 —— 那才是标志和参数行挤在一起的地方。
+    public var region: FrameAnchor.Region
 
     public init(
         asset: String,
         rect: CGRect,
         tint: LayoutColor?,
         opacity: CGFloat = 1,
-        rotation: CGFloat = 0
+        rotation: CGFloat = 0,
+        region: FrameAnchor.Region = .bottom
     ) {
         self.asset = asset
         self.rect = rect
         self.tint = tint
         self.opacity = opacity
         self.rotation = rotation
+        self.region = region
     }
 
     /// 转完之后的轴对齐外框。体检和画布边界判断看的是这个。

@@ -2,20 +2,44 @@ import Foundation
 
 /// 一组连拍。
 public struct BurstGroup: Sendable {
-    /// 组内照片，按拍摄时间从早到晚。
-    public let items: [MediaItem]
-    /// 建议留下的那张：**评分最高 → 拍得最早 → 路径**（确定性的，同样的输入永远同样的结论）。
-    public let keeper: MediaItem
+    /// 组内的**拍摄单元**（每个单元 = 同一张的若干个格式）。
+    public let shots: [ShotIndex.Shot]
+    /// 建议留下的那一「张」。
+    public let keeperShot: ShotIndex.Shot
 
-    public init(items: [MediaItem], keeper: MediaItem) {
-        self.items = items
-        self.keeper = keeper
+    public init(shots: [ShotIndex.Shot], keeperShot: ShotIndex.Shot) {
+        self.shots = shots
+        self.keeperShot = keeperShot
     }
 
-    /// 除 keeper 之外的那几张 —— 界面上标成「淘汰」的就是这些。
+    /// 组里的所有文件（单元的成员全算上）。
+    public var items: [MediaItem] {
+        shots.flatMap(\.members)
+    }
+
+    /// 建议留下的那个**代表文件**（单元里有特征值的那个）。
+    public var keeper: MediaItem {
+        keeperShot.members.first ?? keeperShot.members[0]
+    }
+
+    /// 除 keeper 之外的那几个文件 —— 界面上标成「淘汰」的就是这些。
+    ///
+    /// 注意是**整个单元**都算：同一张照片的 RAW 和 JPEG 要留就一起留，
+    /// 只留一半才是「半张」。
     public var others: [MediaItem] {
-        items.filter { $0.id != keeper.id }
+        let keeperIDs = Set(keeperShot.members.map(\.id))
+        return items.filter { !keeperIDs.contains($0.id) }
     }
+}
+
+/// 一个参与比较的拍摄单元。
+private struct BurstCandidate {
+    let shot: ShotIndex.Shot
+    /// 单元里有特征值的那个文件（比相似度时用它）。
+    let representative: MediaItem
+    let feature: [Float]
+    let date: Date
+    let rating: Int
 }
 
 /// 连拍检测。
@@ -58,66 +82,83 @@ public enum BurstDetector {
 
     /// 找出连拍组。
     ///
+    /// **判重是在「拍摄单元」之间做的，不是在文件之间。**
+    /// 同一张照片的 RAW / 压缩 RAW / JPEG 折叠成一个单元（`ShotIndex`），
+    /// 单元之间再比时间和画面 —— 否则每一组「同一张的两个格式」都会被当成重复，
+    /// 结果就是 RAW 全被标成「淘汰」。
+    ///
     /// - Parameters:
     ///   - items: 候选照片（视频会被忽略；没有拍摄时间或没有特征值的也会被忽略）。
     ///   - features: 特征值，键是 `MediaItem.id`。
     ///   - ratings: 已有的星级，用来挑"这组建议留哪张"。
+    ///   - shots: 拍摄单元。不给就按 `items` 现算一份。
     public static func groups(
         among items: [MediaItem],
         features: [String: [Float]],
         ratings: [String: Int] = [:],
+        shots: ShotIndex? = nil,
         options: Options = Options()
     ) -> [BurstGroup] {
-        let candidates = items
-            .filter { !$0.kind.isVideo && $0.captureDate != nil && features[$0.id] != nil }
-            .sorted { left, right in
-                let l = left.captureDate ?? .distantPast
-                let r = right.captureDate ?? .distantPast
-                return l == r ? left.id < right.id : l < r
-            }
+        let shotIndex = shots ?? ShotIndex(items: items)
+
+        var candidates: [BurstCandidate] = []
+        for shot in shotIndex.shots {
+            guard let representative = shot.representative(with: features) else { continue }
+            // 拍摄时间取成员里最早的那个 —— 同一张的各格式 EXIF 时间一般一致，
+            // 真有出入时取早的那个，符合「按拍摄时间挑 keeper」的口径。
+            guard let date = shot.members.compactMap(\.captureDate).min() else { continue }
+            candidates.append(BurstCandidate(
+                shot: shot,
+                representative: representative,
+                feature: features[representative.id] ?? [],
+                date: date,
+                rating: shot.bestRating(ratings)))
+        }
+
+        candidates.sort { left, right in
+            left.date == right.date ? left.shot.id < right.shot.id : left.date < right.date
+        }
         guard candidates.count >= options.minimumCount else { return [] }
 
         var groups: [BurstGroup] = []
-        var current: [MediaItem] = []
+        var current: [BurstCandidate] = []
 
         func flush() {
             defer { current = [] }
             guard current.count >= options.minimumCount else { return }
-            groups.append(BurstGroup(items: current, keeper: keeper(of: current, ratings: ratings)))
+            let keeper = keeper(of: current)
+            groups.append(BurstGroup(
+                shots: current.map(\.shot),
+                keeperShot: keeper.shot))
         }
 
-        for item in candidates {
+        for candidate in candidates {
             guard let previous = current.last else {
-                current = [item]
+                current = [candidate]
                 continue
             }
-            let gap = (item.captureDate ?? .distantPast)
-                .timeIntervalSince(previous.captureDate ?? .distantPast)
+            let gap = candidate.date.timeIntervalSince(previous.date)
             // 和**上一张**比，不是和第一张比：连拍里机位会轻微移动，
             // 一路和第一张比会在长串中间断掉。时间窗口本身已经把漂移兜住了。
-            let distance = ImageFeature.distance(features[previous.id] ?? [], features[item.id] ?? [])
+            let distance = ImageFeature.distance(previous.feature, candidate.feature)
             if gap <= options.timeWindow, distance <= options.maxDistance {
-                current.append(item)
+                current.append(candidate)
             } else {
                 flush()
-                current = [item]
+                current = [candidate]
             }
         }
         flush()
         return groups
     }
 
-    /// 这一组里建议留哪张。没有评分信号时不假装能判断"哪张更好"（清晰度、闭眼都没算过），
+    /// 这一组里建议留哪一「张」。没有评分信号时不假装能判断"哪张更好"（清晰度、闭眼都没算过），
     /// 所以只按 评分 → 时间 → 路径 这个确定的顺序挑。
-    static func keeper(of items: [MediaItem], ratings: [String: Int] = [:]) -> MediaItem {
-        items.max { left, right in
-            let lr = ratings[left.id] ?? 0
-            let rr = ratings[right.id] ?? 0
-            if lr != rr { return lr < rr }
-            let lt = left.captureDate ?? .distantPast
-            let rt = right.captureDate ?? .distantPast
-            if lt != rt { return lt > rt }
-            return left.id > right.id
-        } ?? items[0]
+    private static func keeper(of candidates: [BurstCandidate]) -> BurstCandidate {
+        candidates.max { left, right in
+            if left.rating != right.rating { return left.rating < right.rating }
+            if left.date != right.date { return left.date > right.date }
+            return left.shot.id > right.shot.id
+        } ?? candidates[0]
     }
 }

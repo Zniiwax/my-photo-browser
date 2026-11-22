@@ -31,6 +31,20 @@ struct Banner: Identifiable, Equatable {
     static func == (lhs: Banner, rhs: Banner) -> Bool { lhs.id == rhs.id }
 }
 
+/// 「清理孤儿 RAW」的确认内容。
+///
+/// 单独一个类型，是为了让界面只拿到「要删多少、占多大、举个例子」，
+/// 而不用自己去碰 AppState 里的素材列表。
+struct OrphanRawCleanupRequest: Identifiable, Equatable {
+    let id = UUID()
+    /// 要删几个文件。
+    let count: Int
+    /// 一共能腾出多少空间。
+    let totalBytes: Int64
+    /// 举几个例子，让用户知道自己要删的是什么样的文件。
+    let samples: [String]
+}
+
 /// 全部 UI 状态的唯一持有者。
 @MainActor
 final class AppState: ObservableObject {
@@ -131,7 +145,7 @@ final class AppState: ObservableObject {
             persistence.catalogMinimumRating = filter.minimumRating
             persistence.catalogFlag = filter.flag.map { $0 == .none ? "" : $0.rawValue } ?? ""
             persistence.catalogIncludeRejected = filter.includeRejected
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
             pruneSelectionToDisplay()
         }
     }
@@ -143,7 +157,7 @@ final class AppState: ObservableObject {
     @Published var searchText: String = "" {
         didSet {
             guard searchText != oldValue else { return }
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
             pruneSelectionToDisplay()
         }
     }
@@ -247,7 +261,7 @@ final class AppState: ObservableObject {
             self.analysisProgress = nil
             // 分析刚写了一批标签：主题数字要重算（置脏，下一次重建显示时算）。
             self.themesNeedRefresh = true
-            self.rebuildDisplay(applySort: true)
+            self.rebuildDisplay()
             let cancelled = Task.isCancelled
             DebugLog.log("分析结束：处理 \(done) 张，可搜索 \(labeled) 张，"
                 + "没认出 \(unlabeled) 张，失败 \(failed) 张")
@@ -330,13 +344,13 @@ final class AppState: ObservableObject {
     /// 选中一个主题；再点同一个 = 取消。
     func selectTheme(_ id: String?) {
         selectedThemeID = (selectedThemeID == id) ? nil : id
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
     }
 
     func clearTheme() {
         guard selectedThemeID != nil else { return }
         selectedThemeID = nil
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
     }
 
     // MARK: - 找相似（以图搜图）
@@ -385,7 +399,7 @@ final class AppState: ObservableObject {
                 self.similarAnchor = item
                 self.similarMatchIDs = Set(hits.map(\.path))
                 self.similarComparedCount = features.count
-                self.rebuildDisplay(applySort: true)
+                self.rebuildDisplay()
             }
         }
     }
@@ -395,7 +409,7 @@ final class AppState: ObservableObject {
         similarAnchor = nil
         similarMatchIDs = []
         similarComparedCount = 0
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
     }
 
     /// 当前叠着的**筛选条件**（人能看懂的名字）。主题 / 找相似 / 评分 / 旗标。
@@ -445,7 +459,7 @@ final class AppState: ObservableObject {
         similarComparedCount = 0
         filter = .none
         persistWorkspace()
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
         pruneSelectionToDisplay()
     }
 
@@ -519,6 +533,40 @@ final class AppState: ObservableObject {
             minimumRating: filter.minimumRating,
             flag: .reject,
             includeRejected: true)
+    }
+
+    /// 库里带「淘汰」标记的有几个。
+    var rejectedCount: Int {
+        visibleRecords.values.filter { $0.flag == .reject }.count
+    }
+
+    /// 清掉所有「淘汰」标记。
+    ///
+    /// 「连拍去重」认错的时候会一次标掉几百个 —— 逐张按「清除旗标」不现实，
+    /// 所以给一个一键撤销。星级和标签不动，只清旗标。
+    func clearAllRejectFlags() {
+        guard let catalog else { return }
+        let cleared: Int
+        do {
+            cleared = try catalog.clearRejectFlags()
+        } catch {
+            showBanner("清除失败：\(error.localizedDescription)")
+            return
+        }
+        guard cleared > 0 else {
+            showBanner("没有「淘汰」标记需要清除。")
+            return
+        }
+        // 内存里那一份也得刷新，否则网格上的斜旗还在。
+        for (id, record) in visibleRecords where record.flag == .reject {
+            var updated = record
+            updated.flag = .none
+            visibleRecords[id] = updated
+        }
+        rebuildDisplay()
+        pruneSelectionToDisplay()
+        loadInspectorDetails()
+        showBanner("已清除 \(cleared) 个「淘汰」标记。")
     }
 
     // MARK: - 索引库对账（改名 / 移动 / 删除）
@@ -599,6 +647,14 @@ final class AppState: ObservableObject {
         applyRecordChange(to: selectedItemIDs) { $0.rating = min(max(value, 0), 5) }
     }
 
+    /// 给指定的几张打分（查看器里点星星用）。
+    ///
+    /// 跟上面那条分开：查看器里看的是一张，点一下星星只该改这一张，
+    /// 不能顺手把网格里多选的那批也改了。
+    func setRating(_ value: Int, for itemIDs: [String]) {
+        applyRecordChange(to: itemIDs) { $0.rating = min(max(value, 0), 5) }
+    }
+
     func setFlag(_ value: PhotoFlag) {
         applyRecordChange(to: selectedItemIDs) { $0.flag = value }
     }
@@ -621,7 +677,7 @@ final class AppState: ObservableObject {
         // 立刻更新内存里那一份，格子上的星标马上跟着变。
         cacheRecords(catalog.records(for: itemIDs), queried: itemIDs)
         // 记录变了，网格和筛选结果都可能跟着变（比如按「≥3 星」筛着，改成了 2 星就该消失）。
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
         pruneSelectionToDisplay()
         // 检视器里那一份也刷新，否则右栏还显示旧星级。
         loadInspectorDetails()
@@ -721,7 +777,7 @@ final class AppState: ObservableObject {
         didSet {
             guard showVideos != oldValue else { return }
             persistence.showVideos = showVideos
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
         }
     }
 
@@ -738,7 +794,7 @@ final class AppState: ObservableObject {
         didSet {
             guard sortMode != oldValue else { return }
             persistence.sortMode = sortMode.rawValue
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
         }
     }
 
@@ -747,7 +803,7 @@ final class AppState: ObservableObject {
         didSet {
             guard sortOrder != oldValue else { return }
             persistence.sortOrder = sortOrder.rawValue
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
         }
     }
 
@@ -898,7 +954,7 @@ final class AppState: ObservableObject {
         if roots.contains(where: { $0.id == root.id }) {
             selectPath(root.id)
             persistWorkspace()
-            rebuildDisplay(applySort: true)
+            rebuildDisplay()
             return
         }
 
@@ -909,6 +965,7 @@ final class AppState: ObservableObject {
         expandedPaths.insert(root.id)
         persistWorkspace()
         DebugLog.log("工作区 + \(root.url.path)（共 \(roots.count) 个）")
+        restartFolderWatcher()
         scan([root], reset: false)
     }
 
@@ -918,16 +975,18 @@ final class AppState: ObservableObject {
         roots.removeAll { $0.id == id }
         let base = root.url.path
         allItems.removeAll { WorkspaceFiltering.isUnder($0.url.path, base) }
+        invalidateCompanionIndex()
         scannedFolders = scannedFolders.filter { !WorkspaceFiltering.isUnder($0, base) }
         expandedPaths = expandedPaths.filter { !WorkspaceFiltering.isUnder($0, base) }
         rebuildIndex()
         if let selectedPath, WorkspaceFiltering.isUnder(selectedPath, base) { self.selectedPath = nil }
         persistWorkspace()
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
         if allItems.isEmpty && !isScanning {
             phase = roots.isEmpty ? .empty : .emptyFolder
         }
         DebugLog.log("工作区 - \(base)（剩 \(roots.count) 个）")
+        restartFolderWatcher()
     }
 
     /// 侧栏里点一个文件夹（根或子目录）；nil = 全部素材。
@@ -936,7 +995,7 @@ final class AppState: ObservableObject {
         selectedPath = path
         if let path { revealAncestors(of: path) }
         persistWorkspace()
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
         // 换了范围以后，选中项可能已经不在网格里了（在别的文件夹下），
         // 那样会剩下「已选 3 项」但一张都没高亮的状态。
         pruneSelectionToDisplay()
@@ -1022,6 +1081,7 @@ final class AppState: ObservableObject {
         roots = urls.map { WorkspaceRoot(url: $0) }
         restoreNavigation()
         DebugLog.log("恢复工作区：\(roots.count) 个文件夹")
+        restartFolderWatcher()
         scan(roots, reset: true)
     }
 
@@ -1074,6 +1134,7 @@ final class AppState: ObservableObject {
         roots = urls.map { WorkspaceRoot(url: $0) }
         restoreNavigation()
         persistWorkspace()
+        restartFolderWatcher()
         scan(roots, reset: true)
     }
 
@@ -1123,11 +1184,13 @@ final class AppState: ObservableObject {
         persistExpanded()
         isScanning = false
         phase = .empty
+        restartFolderWatcher()
     }
 
     /// 清空工作区里的素材（不动根列表）。开第一个根、重新扫描时用。
     private func resetWorkspace() {
         allItems = []
+        invalidateCompanionIndex()
         displayItems = []
         indexByID = [:]
         counts = MediaCounts()
@@ -1201,6 +1264,7 @@ final class AppState: ObservableObject {
             indexByID[item.id] = allItems.count
             allItems.append(item)
             counts.add(item.kind)
+            invalidateCompanionIndex()
         }
         scheduleDisplayRefresh()
         resolveMetadata(for: fresh)
@@ -1218,7 +1282,7 @@ final class AppState: ObservableObject {
         }
         // 扫完库内容可能变了（新照片进了库）：主题数字置脏，下面那次重建会顺手算。
         themesNeedRefresh = true
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
         dropSelectionIfVanished()
         if allItems.isEmpty {
             phase = roots.isEmpty ? .empty : .emptyFolder
@@ -1229,6 +1293,8 @@ final class AppState: ObservableObject {
             showBanner("有 \(issueCount) 个文件或子文件夹无法读取，已跳过。")
         }
         DebugLog.log("扫描完成：\(roots.count) 个文件夹 · \(allItems.count) 个素材")
+        // 扫完之后目录清单也变了（可能有空目录），同组索引要重建一次。
+        companionIndexCache = nil
         // 库和磁盘对一遍：补指纹、认回改名/移动的照片、清掉确实不在的记录。
         reconcileCatalog()
         // 新加进来的照片自动补跑内容分析：不用再手动点菜单。
@@ -1246,11 +1312,22 @@ final class AppState: ObservableObject {
         guard let selectedPath, !WorkspaceTree.contains(selectedPath, in: workspaceTree) else { return }
         self.selectedPath = nil
         persistWorkspace()
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
     }
 
     /// 在扫描过程中只过滤不排序，避免照片墙在扫描期间不断重排。
-    private func rebuildDisplay(applySort: Bool) {
+    /// 网格现在要不要按当前的排序依据重排。
+    ///
+    /// **只有扫描期间不排** —— 边读边跳很难看。
+    ///
+    /// 其它时候一律要排。这条以前是每次调用时手填的参数（`applySort:`），
+    /// 于是「删除之后忘了传 true」就出过一次事故：
+    /// `allItems` 是**扫描顺序**（一个目录一段），网格显示的是**排序后**的顺序，
+    /// 不重排 = 删一张照片，整墙从「按拍摄时间」退回「按目录分段」。
+    /// 参数去掉之后，这种事没法再发生。
+    private var shouldSortDisplay: Bool { !isScanning }
+
+    private func rebuildDisplay() {
         if themesNeedRefresh {
             themesNeedRefresh = false
             refreshThemeCounts()
@@ -1293,7 +1370,7 @@ final class AppState: ObservableObject {
             }
         }
 
-        if applySort {
+        if shouldSortDisplay {
             items = MediaSorting.sorted(items, by: sortMode, order: sortOrder)
         }
         // 注意：MediaItem 只按 id 判等，因此这里不能做去重判断，
@@ -1321,7 +1398,7 @@ final class AppState: ObservableObject {
                     self.needsScanRefresh = false
                     // 扫描期间先不排序（避免边读边跳），扫描结束后每次刷新都带着排序 ——
                     // 否则元数据补齐那段时间会看到「先变回扫描顺序、最后再跳一次」。
-                    self.rebuildDisplay(applySort: !self.isScanning)
+                    self.rebuildDisplay()
                 }
             }
         }
@@ -1337,7 +1414,7 @@ final class AppState: ObservableObject {
     private func finishLoadingRefresh() {
         guard !isScanning, pendingMetadataBatches == 0 else { return }
         stopDisplayRefresh()
-        rebuildDisplay(applySort: true)
+        rebuildDisplay()
     }
 
     // MARK: - 元数据（渐进解析，不阻塞 UI）
@@ -1421,6 +1498,40 @@ final class AppState: ObservableObject {
             guard let index = indexByID[id], allItems.indices.contains(index) else { return nil }
             return allItems[index]
         }
+    }
+
+    /// 要分享的文件：**有选中就分享选中的，没选中就分享当前筛选出来的那些**。
+    ///
+    /// 这正是「按星级筛完 → AirDrop 发出去」那条路：
+    /// 筛完不选也能一键把结果发走。
+    var shareableItems: [MediaItem] {
+        hasSelection ? orderedSelection : displayItems
+    }
+
+    /// 要分享的文件的路径。
+    var shareableURLs: [URL] {
+        shareableItems.map(\.url)
+    }
+
+    /// 分享的来源说明（按钮上写着）。
+    var shareSourceDescription: String {
+        hasSelection ? "选中的 \(selectionCount) 项" : "筛选出的 \(displayItems.count) 项"
+    }
+
+    /// 把当前筛选出来的（或者选中的）文件用 AirDrop 发出去。
+    ///
+    /// 走系统分享面板 —— iPhone、iPad、Mac 都能收，用户不用装任何东西。
+    func airDropShare() {
+        let urls = shareableURLs
+        guard !urls.isEmpty else {
+            showBanner("没有可分享的文件。")
+            return
+        }
+        guard AirDropSharer.share(urls) else {
+            showBanner("弹不出分享面板 —— 先把 App 的窗口点一下。")
+            return
+        }
+        showBanner("正在分享 \(urls.count) 个文件（\(shareSourceDescription)）…")
     }
 
     /// 调整选中项的顺序（排版里的素材列表拖拽 / 上下移动）。
@@ -1593,6 +1704,291 @@ final class AppState: ObservableObject {
         moveToTrash(Array(selectedIDs))
     }
 
+    /// 非 nil 时弹出「整理文件夹」面板。
+    @Published var organizer: OrganizerRequest?
+
+    /// 打开整理面板。默认把工作区的第一个根当作源文件夹 ——
+    /// 用户的典型流程就是「把一堆文件丢进工作区文件夹 → 点这个按钮」。
+    func openOrganizer() {
+        organizer = OrganizerRequest(suggestedSource: roots.first?.url)
+    }
+
+    func closeOrganizer() {
+        organizer = nil
+    }
+
+    /// 整理完之后，把工作区对上磁盘。
+    ///
+    /// 只对账**变动过的那几个目录**（源目录 + 新建出来的分类目录），
+    /// 不做全量重扫 —— 十万张的库重扫一次要几十秒。
+    func refreshAfterOrganizing(directories: [URL]) {
+        guard !directories.isEmpty else { return }
+        Task {
+            await reconcileDirectories(Set(directories.map(\.path)))
+        }
+    }
+
+    // MARK: - 同组文件（HIF / RAW 配对）
+
+    /// 同组文件索引。素材变了要重建，所以带一个版本号做缓存。
+    private var companionIndexCache: CompanionIndex?
+    private var itemsRevision = 0
+
+    /// 素材增删之后调用：让同组索引下次访问时重建。
+    ///
+    /// 扫描期间**不清缓存** —— 素材一批批进来，每批都重建一次索引太贵（十万张就是十万次）。
+    /// 扫完（`finishScanning`）再统一清一次。
+    private func invalidateCompanionIndex() {
+        itemsRevision += 1
+        if !isScanning { companionIndexCache = nil }
+    }
+
+    private var companionIndex: CompanionIndex {
+        if let companionIndexCache { return companionIndexCache }
+        // 把已知的目录也喂进去 —— 空目录也要给：
+        // 用户把 `HIF/` 里那张删光之后，目录还在但一个文件都不剩，
+        // 光看素材看不见它，不给的话那一整个目录的 RAW 都会被漏掉。
+        let index = CompanionIndex(items: allItems, directories: scannedFolders)
+        companionIndexCache = index
+        return index
+    }
+
+    /// 某个文件在同一来源目录里的同组文件（RAW ↔ 压缩 RAW ↔ 预览图）。
+    func companions(of item: MediaItem) -> [CompanionIndex.Companion] {
+        companionIndex.companions(of: item)
+    }
+
+    /// 这一张是不是「孤儿 RAW」（同组的压缩 RAW 已经不在了）。
+    func isOrphanRaw(_ item: MediaItem) -> Bool {
+        guard item.kind == .raw else { return false }
+        return companionIndex.orphanRaws.contains { $0.id == item.id }
+    }
+
+    /// 「孤儿 RAW」：RAW 还在，但同组的压缩 RAW 已经被删了。
+    ///
+    /// 这就是「HIF 和 RAW 对不上」的那批文件 —— 通常是挑片时删了 HIF（或删了打星的那张），
+    /// RAW 就留下了。删掉多余的 RAW 能省下几十 GB。
+    func orphanRawItems() -> [MediaItem] {
+        companionIndex.orphanRaws
+    }
+
+    /// 同组里已经没了对应件的「孤儿压缩 RAW」。
+    func orphanCompressedRawItems() -> [MediaItem] {
+        companionIndex.orphanCompressedRaws
+    }
+
+    /// 菜单上的角标用：有多少个孤儿 RAW 可清理。
+    var orphanRawCount: Int {
+        guard !isScanning else { return 0 }
+        return companionIndex.orphanRaws.count
+    }
+
+    /// 「清理孤儿 RAW」的二次确认请求。非 nil 时界面弹确认框。
+    @Published var orphanRawCleanupRequest: OrphanRawCleanupRequest?
+
+    /// 菜单入口：先把要删的清单算出来，交给用户确认，不直接删。
+    ///
+    /// 一次删几十个几十 MB 的 RAW 是大事，不能一个菜单点击就直接发生。
+    func confirmDeleteOrphanRaws() {
+        let orphans = orphanRawItems()
+        guard !orphans.isEmpty else {
+            showBanner("没有孤儿 RAW —— 每个 RAW 都还有同组的文件。")
+            return
+        }
+        orphanRawCleanupRequest = OrphanRawCleanupRequest(
+            count: orphans.count,
+            totalBytes: orphans.reduce(Int64(0)) { $0 + $1.fileSize },
+            samples: orphans.prefix(5).map(\.fileName))
+    }
+
+    /// 用户确认了：真的删。
+    func performOrphanRawCleanup() {
+        orphanRawCleanupRequest = nil
+        deleteOrphanRaws()
+    }
+
+    /// 用户取消了。
+    func cancelOrphanRawCleanup() {
+        orphanRawCleanupRequest = nil
+    }
+
+    /// 删掉某个文件的同组文件（比如删了 HIF，顺便把 RAW 也删掉）。
+    func deleteCompanions(of item: MediaItem) {
+        let companions = companions(of: item)
+        guard !companions.isEmpty else {
+            showBanner("这个文件没有同组的 RAW / 压缩 RAW。")
+            return
+        }
+        let names = companions.map(\.item.fileName).joined(separator: "、")
+        moveToTrash(companions.map(\.item.id))
+        showBanner("已把同组文件移到废纸篓：\(names)", duration: 6)
+    }
+
+    /// 清理孤儿 RAW：RAW 的同组文件已经没了的那些。
+    func deleteOrphanRaws() {
+        let orphans = orphanRawItems()
+        guard !orphans.isEmpty else {
+            showBanner("没有孤儿 RAW —— 每个 RAW 都还有同组的文件。")
+            return
+        }
+        let bytes = orphans.reduce(Int64(0)) { $0 + $1.fileSize }
+        moveToTrash(orphans.map(\.id))
+        showBanner(
+            "已把 \(orphans.count) 个孤儿 RAW 移到废纸篓（\(MediaFormat.bytes(bytes))）",
+            duration: 10)
+    }
+
+    // MARK: - 磁盘变化感知
+
+    /// 目录监听器。盯着工作区的根，磁盘上文件一有增删就回调。
+    private var folderWatcher: FolderWatcher?
+
+    /// 变化回调里攒下来、等着合并处理的目录。
+    private var pendingChangeDirectories: Set<String> = []
+
+    /// 防抖：连续变化（拷贝一批照片进来）只处理一次。
+    private var changeDebounceTask: Task<Void, Never>?
+
+    /// 磁盘变了以后延迟多久去对账（秒）。
+    ///
+    /// FSEvents 自己已经有一秒的合并窗口，这里再等一下是为了让「拷贝进行中」
+    /// 这种半成品状态尽量过去 —— 否则会读到还没写完的文件。
+    private static let changeDebounceInterval: Duration = .milliseconds(1200)
+
+    /// 重新按当前工作区的根建立监听。
+    ///
+    /// 根变了（加文件夹 / 移除文件夹 / 关闭工作区）就要重建 —— 监听的是路径，不是内容。
+    func restartFolderWatcher() {
+        folderWatcher?.stop()
+        folderWatcher = nil
+        changeDebounceTask?.cancel()
+        changeDebounceTask = nil
+        pendingChangeDirectories.removeAll()
+
+        guard !roots.isEmpty else { return }
+        let watcher = FolderWatcher(paths: roots.map(\.url)) { [weak self] paths in
+            Task { @MainActor [weak self] in
+                self?.enqueueDiskChanges(paths)
+            }
+        }
+        watcher.start()
+        folderWatcher = watcher
+        DebugLog.log("开始监听磁盘变化：\(roots.count) 个根")
+    }
+
+    /// 攒下变化，等防抖窗口过了统一处理。
+    private func enqueueDiskChanges(_ paths: [URL]) {
+        for path in paths {
+            pendingChangeDirectories.insert(path.path)
+        }
+        changeDebounceTask?.cancel()
+        changeDebounceTask = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: Self.changeDebounceInterval)
+            guard !Task.isCancelled else { return }
+            let directories = self.pendingChangeDirectories
+            self.pendingChangeDirectories.removeAll()
+            await self.reconcileDirectories(directories)
+        }
+    }
+
+    /// 对账：把「磁盘上这几个目录现在什么样」和「内存里记着什么样」比一遍。
+    ///
+    /// 只查变动的那几个目录 —— 全量重扫十万张要几十秒，而实际变动的通常只有一两个文件夹。
+    private func reconcileDirectories(_ directoryPaths: Set<String>) async {
+        guard !directoryPaths.isEmpty, !isScanning else { return }
+
+        let directories = directoryPaths.map { URL(fileURLWithPath: $0) }
+        // 只处理工作区内的目录（监听范围之外的改动与自己无关）。
+        let relevant = directories.filter { directory in
+            roots.contains { WorkspaceFiltering.isUnder(directory.path, $0.url.path) }
+        }
+        guard !relevant.isEmpty else { return }
+
+        // 快照在后台读，别占着主线程。
+        let snapshots = await Task.detached(priority: .utility) {
+            relevant.map { directory -> (URL, [MediaItem]) in
+                (directory, DirectorySnapshot.items(in: directory))
+            }
+        }.value
+
+        var added: [MediaItem] = []
+        var removed: [MediaItem] = []
+        var modified: [MediaItem] = []
+
+        for (directory, snapshot) in snapshots {
+            let existing = allItems.filter {
+                $0.url.deletingLastPathComponent().path == directory.path
+            }
+            let delta = DirectoryDelta.diff(snapshot: snapshot, existing: existing)
+            added.append(contentsOf: delta.added)
+            removed.append(contentsOf: delta.removed)
+            modified.append(contentsOf: delta.modified)
+        }
+
+        guard !added.isEmpty || !removed.isEmpty || !modified.isEmpty else { return }
+
+        // 整个目录被删掉了：侧栏里那个空壳也得去掉。
+        for directory in directories where !FileManager.default.fileExists(atPath: directory.path) {
+            scannedFolders.removeAll { WorkspaceFiltering.isUnder($0, directory.path) }
+        }
+
+        // 被移走的条目：从列表里去掉（文件已经不在磁盘上，不是我们删的，所以不进废纸篓）。
+        if !removed.isEmpty {
+            let removedIDs = Set(removed.map(\.id))
+            allItems.removeAll { removedIDs.contains($0.id) }
+            for item in removed { counts.remove(item.kind) }
+            selectedIDs.subtract(removedIDs)
+            selectedOrder.removeAll { removedIDs.contains($0) }
+            if let current = viewerItemID, removedIDs.contains(current) {
+                viewerItemID = survivorID(after: current, removing: removedIDs)
+            }
+            invalidateCompanionIndex()
+        }
+
+        // 新出现的条目：补进列表，后台解元数据。
+        if !added.isEmpty {
+            for item in added {
+                indexByID[item.id] = allItems.count
+                allItems.append(item)
+                counts.add(item.kind)
+            }
+            invalidateCompanionIndex()
+            resolveMetadata(for: added)
+        }
+
+        // 内容变了的：更新大小和时间（缩略图缓存也换掉）。
+        if !modified.isEmpty {
+            for item in modified {
+                guard let index = indexByID[item.id], allItems.indices.contains(index) else { continue }
+                let old = allItems[index]
+                // `fileSize` 是不可变的，所以要造一个新的条目 —— 但已经解析出来的
+                // 尺寸 / 时长 / 拍摄时间要留着，不能因为重新对账就丢掉。
+                let updated = MediaItem(
+                    url: old.url,
+                    kind: old.kind,
+                    fileSize: item.fileSize,
+                    pixelSize: old.pixelSize,
+                    duration: old.duration,
+                    captureDate: old.captureDate,
+                    fileDate: item.fileDate,
+                    isPlayable: old.isPlayable,
+                    metadataResolved: old.metadataResolved)
+                allItems[index] = updated
+                evictCaches(for: item.url)
+            }
+        }
+
+        reindex()
+        rebuildDisplay()
+        dropSelectionIfVanished()
+        reconcileCatalog()
+
+        let summary = "磁盘有变化：新增 \(added.count) · 移除 \(removed.count) · 更新 \(modified.count)"
+        DebugLog.log(summary)
+        showBanner(summary, duration: 4)
+    }
+
     /// 把指定条目移到废纸篓（永远可恢复，不做永久删除）。
     func moveToTrash(_ ids: [String]) {
         guard !ids.isEmpty else { return }
@@ -1643,6 +2039,7 @@ final class AppState: ObservableObject {
         }
 
         allItems.removeAll { removedIDs.contains($0.id) }
+        invalidateCompanionIndex()
         reindex()
         for entry in removedEntries { counts.remove(entry.item.kind) }
         trashedIDs.formUnion(removedIDs)
@@ -1654,7 +2051,15 @@ final class AppState: ObservableObject {
         selectedOrder.removeAll { removedIDs.contains($0) }
         if let anchor = selectionAnchorID, removedIDs.contains(anchor) { selectionAnchorID = nil }
 
-        rebuildDisplay(applySort: false)
+        // 删完要**重新按当前的排序依据排一遍**。
+        //
+        // 这里原来写的是 `applySort: false`，理由大概是「别让列表在删除时跳一下」——
+        // 但效果正相反：`allItems` 是**扫描顺序**（一个目录一段），而网格显示的是
+        // **排序后**的顺序（默认按拍摄时间）。不重新排序 = 网格从「按时间排的」
+        // 整个退回「按目录分段的」，删一张照片整墙就重排一次。
+        //
+        // 实测（赤柱，274 个文件）：删掉一张后前 20 个位置有 19 个变了。
+        rebuildDisplay()
 
         lastTrash = TrashUndo(
             entries: removedEntries,
@@ -1718,11 +2123,13 @@ final class AppState: ObservableObject {
         for entry in entries.sorted(by: { $0.index < $1.index }) {
             guard !allItems.contains(where: { $0.id == entry.item.id }) else { continue }
             allItems.insert(entry.item, at: min(entry.index, allItems.count))
+            invalidateCompanionIndex()
             counts.add(entry.item.kind)
             trashedIDs.remove(entry.item.id)
         }
         reindex()
-        rebuildDisplay(applySort: false)
+        // 撤销也一样要重新排序 —— 理由同 `applyTrash`：不排就是退回扫描顺序。
+        rebuildDisplay()
         if phase == .emptyFolder, !allItems.isEmpty { phase = .gallery }
     }
 

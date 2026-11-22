@@ -270,6 +270,9 @@ final class LayoutStudioModel: ObservableObject {
         options.seed = options.seed &+ 1
         // 换一版 = 整版重摆，之前挪过的位置作废（第 2 张小图已经不是同一张了）。
         tileOffsets.removeAll()
+        // 缩放也作废：锚点是相对原来那张小图的，换了摆法就对不上了。
+        tileScales.removeAll()
+        tileAnchors.removeAll()
         render()
     }
 
@@ -279,6 +282,8 @@ final class LayoutStudioModel: ObservableObject {
         guard options.tiles != clamped else { return }
         options.tiles = clamped
         tileOffsets.removeAll()
+        tileScales.removeAll()
+        tileAnchors.removeAll()
         render()
     }
 
@@ -344,7 +349,7 @@ final class LayoutStudioModel: ObservableObject {
         case .colorBlockSingle: return "色块颜色"
         case .insetPhoto: return "底色"
         case .threeBand: return "色带颜色"
-        case .scatterCollage, .filmstrip, .frame: return nil
+        case .scatterCollage, .filmstrip, .stitch, .frame: return nil
         }
     }
 
@@ -426,6 +431,19 @@ final class LayoutStudioModel: ObservableObject {
     /// 换一版或改张数就作废 —— 那时候「第 2 张小图」已经不是原来那张了。
     @Published private(set) var tileOffsets: [Int: CGPoint] = [:]
 
+    /// 散落拼贴里逐张小图被缩放到多大了：键是小图下标，值是倍率（1 = 原大小）。
+    ///
+    /// 缩放的是小图本身，所以导出的成品也跟着变。
+    @Published private(set) var tileScales: [Int: CGFloat] = [:]
+
+    /// 散落拼贴里逐张小图缩放的锚点：键是小图下标，值是小图内的归一化位置（0–1）。
+    ///
+    /// 缩放围绕这个点进行 —— 捏哪儿哪儿不动。
+    @Published private(set) var tileAnchors: [Int: CGPoint] = [:]
+
+    /// 有没有小图被捏过。界面上据此显示「还原小图」。
+    var hasScaledTiles: Bool { !tileScales.isEmpty }
+
     /// 有没有哪儿被手动挪过（裁切或小图）。界面上据此显示「重置位置」。
     var hasManualFocus: Bool { !photoFocus.isEmpty || !tileOffsets.isEmpty }
 
@@ -500,16 +518,21 @@ final class LayoutStudioModel: ObservableObject {
     /// 这一下按在哪张小图上。散落拼贴之外、或按在底图上时返回 nil。
     func tileDrag(atCanvasPoint point: CGPoint) -> TileDrag? {
         guard kind == .scatterCollage,
-              let plan = currentPlan,
-              let hit = plan.photoLayer(atCanvasPoint: point),
-              let index = plan.tileIndex(forRect: hit.rect) else { return nil }
+              let plan = currentPlan else { return nil }
         let canvas = plan.canvasSize
         guard canvas.width >= 1, canvas.height >= 1 else { return nil }
-        return TileDrag(
-            index: index,
-            rect: hit.rect,
-            canvasSize: canvas,
-            startOffset: tileOffsets[index] ?? .zero)
+        // 从上往下找（后画的在上层）。矩形按**当前**倍率现算 ——
+        // 渲染是异步的，计划里的矩形可能还是缩放前的，拿它判定会点错小图。
+        for index in plan.tileBaseRects.indices.reversed() {
+            let rect = currentTileRect(index: index, plan: plan)
+            guard rect.contains(point) else { continue }
+            return TileDrag(
+                index: index,
+                rect: rect,
+                canvasSize: canvas,
+                startOffset: effectiveTileOffset(index: index, plan: plan))
+        }
+        return nil
     }
 
     /// 从起点拖了 `delta` 之后，这张小图的新位移。挪到画布边就停住。
@@ -525,6 +548,113 @@ final class LayoutStudioModel: ObservableObject {
         guard tileOffsets[drag.index] != stored else { return }
         tileOffsets[drag.index] = stored
         scheduleRender()
+    }
+
+    // MARK: - 捏合缩放散落拼贴的小图
+
+    /// 一次捏合的起点状态。
+    ///
+    /// 捏合开始时的倍率、位移和锚点都记在这儿，之后每一帧都从这份起点算 ——
+    /// 渲染是异步的，拿正在更新的计划当基准会把一段捏合吃成最后一小步。
+    struct TileScale {
+        let index: Int
+        /// 小图的原始矩形（未缩放、未加位移）。
+        let base: CGRect
+        let canvasSize: CGSize
+        let startScale: CGFloat
+        let startOffset: CGPoint
+        /// 捏合中心在小图原始矩形里的归一化位置。
+        let anchor: CGPoint
+        /// 这次捏合允许的最大倍率（小图不许超过画布本身）。
+        let upperScale: CGFloat
+    }
+
+    /// 捏合落在哪张小图上。落在底图或空白处返回 nil。
+    func beginTileScale(atCanvasPoint point: CGPoint) -> TileScale? {
+        guard kind == .scatterCollage,
+              let plan = currentPlan else { return nil }
+        let canvas = plan.canvasSize
+        guard canvas.width >= 1, canvas.height >= 1 else { return nil }
+        for index in plan.tileBaseRects.indices.reversed() {
+            let rect = currentTileRect(index: index, plan: plan)
+            guard rect.contains(point) else { continue }
+            let base = plan.tileBaseRects[index]
+            let offset = effectiveTileOffset(index: index, plan: plan)
+            return TileScale(
+                index: index,
+                base: base,
+                canvasSize: canvas,
+                startScale: tileScales[index] ?? 1,
+                startOffset: offset,
+                anchor: ScatterTile.anchor(
+                    atCanvasPoint: point, base: base, offset: offset, canvas: canvas),
+                upperScale: ScatterTile.upperScale(base: base, canvas: canvas))
+        }
+        return nil
+    }
+
+    /// 捏合过程中更新这张小图的大小。
+    ///
+    /// 缩放围绕锚点进行 —— 捏住的那个点在画面上不动。
+    /// 位移跟着一起重算：小图变大后可能顶出画布，要钉回边上。
+    func updateTileScale(_ scale: TileScale, magnification: CGFloat) {
+        let next = ScatterTile.clampedScale(
+            scale.startScale * magnification, upper: scale.upperScale)
+        let currentScale = tileScales[scale.index] ?? 1
+        let currentAnchor = tileAnchors[scale.index] ?? CGPoint(x: 0.5, y: 0.5)
+        // 锚点变了也得写回去 —— 否则下一次捏合会用旧锚点，小图会「跳」一下。
+        let anchorMoved = abs(currentAnchor.x - scale.anchor.x) > 0.0005
+            || abs(currentAnchor.y - scale.anchor.y) > 0.0005
+        guard abs(currentScale - next) > 0.0005 || anchorMoved else { return }
+        tileScales[scale.index] = next
+        tileAnchors[scale.index] = scale.anchor
+        let raw = ScatterTile.scaled(
+            base: scale.base, scale: next, anchor: scale.anchor,
+            offset: scale.startOffset, canvas: scale.canvasSize)
+        let clamped = ScatterTile.clamped(raw, canvas: scale.canvasSize)
+        let moved = ScatterTile.offset(
+            forClamped: clamped, base: scale.base, scale: next,
+            anchor: scale.anchor, canvas: scale.canvasSize)
+        tileOffsets[scale.index] = (abs(moved.x) < 0.0005 && abs(moved.y) < 0.0005) ? nil : moved
+        scheduleRender()
+    }
+
+    /// 还原小图：清掉所有缩放。
+    func resetTileScales() {
+        guard hasScaledTiles else { return }
+        tileScales.removeAll()
+        tileAnchors.removeAll()
+        scheduleRender()
+    }
+
+    /// 小图当前该在哪儿：按现在的倍率、锚点和位移算，并钳制在画布内。
+    private func currentTileRect(index: Int, plan: LayoutPlan) -> CGRect {
+        guard plan.tileBaseRects.indices.contains(index) else { return .zero }
+        let raw = ScatterTile.scaled(
+            base: plan.tileBaseRects[index],
+            scale: tileScales[index] ?? 1,
+            anchor: tileAnchors[index] ?? CGPoint(x: 0.5, y: 0.5),
+            offset: tileOffsets[index] ?? .zero,
+            canvas: plan.canvasSize)
+        return ScatterTile.clamped(raw, canvas: plan.canvasSize)
+    }
+
+    /// 小图当前真正的位移。
+    ///
+    /// 缩放可能把小图顶出画布，规划层会把它钉在边上 —— 这时存的位移和画面对不上。
+    /// 这里按「钳制后的矩形」反解一次，状态和画面就对齐了，
+    /// 不会出现「捏一下小图就跳位」。
+    private func effectiveTileOffset(index: Int, plan: LayoutPlan) -> CGPoint {
+        guard plan.tileBaseRects.indices.contains(index) else { return tileOffsets[index] ?? .zero }
+        let base = plan.tileBaseRects[index]
+        let scale = tileScales[index] ?? 1
+        let anchor = tileAnchors[index] ?? CGPoint(x: 0.5, y: 0.5)
+        let raw = ScatterTile.scaled(
+            base: base, scale: scale, anchor: anchor,
+            offset: tileOffsets[index] ?? .zero, canvas: plan.canvasSize)
+        let clamped = ScatterTile.clamped(raw, canvas: plan.canvasSize)
+        return ScatterTile.offset(
+            forClamped: clamped, base: base, scale: scale, anchor: anchor, canvas: plan.canvasSize)
     }
 
     /// 能不能挪小图：散落拼贴才有自由摆位，别的排版格子是定死的。
@@ -595,13 +725,17 @@ final class LayoutStudioModel: ObservableObject {
             let itemIDs = loaded.map(\.item.id)
             let photoFocus = self.photoFocus
             let tileOffsets = self.tileOffsets
+            let tileScales = self.tileScales
+            let tileAnchors = self.tileAnchors
             let started = Date()
             let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                 let plans = Self.makePlans(
                     kind: kind, options: options,
                     itemIDs: itemIDs, sources: images,
                     frameInfos: infos, photoFocus: photoFocus,
-                    tileOffsets: tileOffsets)
+                    tileOffsets: tileOffsets,
+                    tileScales: tileScales, tileAnchors: tileAnchors,
+                    preview: true)
                 guard let plan = plans.first else { return nil }
                 return LayoutRenderer.render(plan: plan, sources: images, stickers: stickerBatch.images)
             }.value
@@ -724,6 +858,7 @@ final class LayoutStudioModel: ObservableObject {
             var renderedItems: [MediaItem] = []
             var autoColor: LayoutColor?
             var unreadable = 0
+            var unreadableItems: [MediaItem] = []
 
             for start in stride(from: 0, to: needed.count, by: max(1, chunkSize)) {
                 let chunk = Array(needed[start..<min(start + max(1, chunkSize), needed.count)])
@@ -733,6 +868,11 @@ final class LayoutStudioModel: ObservableObject {
                     cache: !kind.inputRule.perInput)
                 guard !Task.isCancelled else { return }
                 unreadable += chunk.count - loaded.count
+                // 记下读不出来的那些：HEIC 读不出来要单独说一声（原因不一样）。
+                if loaded.count < chunk.count {
+                    let loadedIDs = Set(loaded.map(\.item.id))
+                    unreadableItems.append(contentsOf: chunk.filter { !loadedIDs.contains($0.id) })
+                }
 
                 // 读不出来的素材一律跳过，剩下的够用就继续 —— 一张坏图不该拖累整个排版。
                 guard !loaded.isEmpty else { continue }
@@ -756,13 +896,16 @@ final class LayoutStudioModel: ObservableObject {
                 let itemIDs = loaded.map(\.item.id)
                 let photoFocus = self.photoFocus
                 let tileOffsets = self.tileOffsets
+                let tileScales = self.tileScales
+                let tileAnchors = self.tileAnchors
                 let result = await Task.detached(priority: .userInitiated) {
                     () -> ([CGImage], [LayoutPlan], LayoutColor?) in
                     let chunkPlans = Self.makePlans(
                         kind: kind, options: options,
                         itemIDs: itemIDs, sources: batch.images,
                         frameInfos: frameInfos, photoFocus: photoFocus,
-                        tileOffsets: tileOffsets)
+                        tileOffsets: tileOffsets,
+                        tileScales: tileScales, tileAnchors: tileAnchors)
                     var images: [CGImage] = []
                     for plan in chunkPlans {
                         if let image = LayoutRenderer.render(
@@ -814,8 +957,9 @@ final class LayoutStudioModel: ObservableObject {
                 self.outputs = []
                 self.plans = []
                 self.status = renderedItems.isEmpty
-                    ? "这些照片都读不出来。"
+                    ? "这些照片都读不出来。" + (Self.unreadableHint(for: unreadableItems) ?? "")
                     : "有 \(unreadable) 张读不出来，剩下的不够「\(kind.title)」用。"
+                    + (Self.unreadableHint(for: unreadableItems) ?? "")
                 return
             }
 
@@ -838,6 +982,7 @@ final class LayoutStudioModel: ObservableObject {
             // 有读不出来的素材就说一声（1:1 排版会跳过它继续出图）。
             if unreadable > 0 {
                 self.status = "有 \(unreadable) 张读不出来，这次跳过了。"
+                    + (Self.unreadableHint(for: unreadableItems) ?? "")
             } else if let notice = self.batchLimitNotice {
                 self.status = notice
             }
@@ -924,11 +1069,16 @@ final class LayoutStudioModel: ObservableObject {
         sources: [CGImage],
         frameInfos: [FrameInfo?],
         photoFocus: [String: CGPoint],
-        tileOffsets: [Int: CGPoint]
+        tileOffsets: [Int: CGPoint],
+        tileScales: [Int: CGFloat],
+        tileAnchors: [Int: CGPoint],
+        preview: Bool = false
     ) -> [LayoutPlan] {
         var base = options
         // 底图 / 小图 / 条的位置微调由模型保管，规划前再填进去（只散落拼贴读它）。
         base.tileOffsets = tileOffsets
+        base.tileScales = tileScales
+        base.tileAnchors = tileAnchors
         if kind.inputRule.perInput {
             return sources.enumerated().compactMap { index, image in
                 var perSource = base
@@ -939,7 +1089,8 @@ final class LayoutStudioModel: ObservableObject {
                 if itemIDs.indices.contains(index), let focus = photoFocus[itemIDs[index]] {
                     perSource.focusOverrides = [0: focus]
                 }
-                return LayoutPlanner.plan(kind: kind, options: perSource, sources: [image])
+                return LayoutPlanner.plan(
+                    kind: kind, options: perSource, sources: [image], preview: preview)
             }
         }
         // N:1：源图下标就是 `sources` 的下标，逐张把调过的位置填进去。
@@ -947,7 +1098,8 @@ final class LayoutStudioModel: ObservableObject {
         for (index, id) in itemIDs.enumerated() {
             if let focus = photoFocus[id] { base.focusOverrides[index] = focus }
         }
-        return LayoutPlanner.plan(kind: kind, options: base, sources: sources).map { [$0] } ?? []
+        return LayoutPlanner.plan(
+            kind: kind, options: base, sources: sources, preview: preview).map { [$0] } ?? []
     }
 
     // MARK: - 1:1 批量的内存账
@@ -995,6 +1147,13 @@ final class LayoutStudioModel: ObservableObject {
     /// 按 4096 解出来纯属浪费 —— 一张 4096px 的图就是 45MB。
     static func sourceMaxPixelSize(kind: LayoutKind, options: LayoutOptions) -> Int {
         if kind == .frame { return LayoutImageLoader.defaultMaxPixelSize }
+        if kind == .stitch {
+            // 长图每段的宽度就是照片要铺到的宽度（1080 × 档位），
+            // 源图得比它宽才不糊 —— 竖图的长边比宽度大得多，所以按 2 倍留。
+            let width = StitchLayout.canvasWidth * options.canvasScale.multiplier
+            let needed = Int((width * 2 * 1.15).rounded())
+            return min(LayoutImageLoader.defaultMaxPixelSize, max(1656, needed))
+        }
         let long = (options.ratio.pixelSize ?? options.canvas).map { max($0.width, $0.height) }
             ?? layoutAutoCanvasLongEdge
         let scaled = Int((long * options.canvasScale.multiplier).rounded())
@@ -1035,9 +1194,26 @@ final class LayoutStudioModel: ObservableObject {
         }
     }
 
+    /// 读不出来的素材里要是混着 HEIC，就单独说一句。
+    ///
+    /// macOS 自带的 ImageIO 能解 HEIC（HEIC 的 EXIF 也读得到），
+    /// 所以这里读不出来多半是文件本身有问题 —— 损坏，或者 10bit HDR 之类
+    /// ImageIO 解不了的 HEIC。说清楚「换个格式」比只说「读不出来」有用。
+    static func unreadableHint(for items: [MediaItem]) -> String? {
+        let heic = items.filter { ["heic", "heif"].contains($0.url.pathExtension.lowercased()) }
+        guard !heic.isEmpty else { return nil }
+        return "其中 \(heic.count) 张是 HEIC：先用「预览」打开另存为 JPG，再选进来。"
+    }
+
     // MARK: - 导出
 
-    var exportDirectory: URL { ExportDirectory.suggested }
+    /// 导出到哪里。
+    ///
+    /// 跟着素材走：在**素材所在目录的外面**新建一个文件夹。
+    /// 素材是 `赤柱/HIF/` 里的那些，导出成品就落在 `赤柱/PhotoBrowser 导出/`。
+    var exportDirectory: URL {
+        ExportDirectory.suggested(for: materials.map(\.url))
+    }
 
     /// 这次要不要走流式：1:1 排版、而且张数超过内存预算的上限。
     var shouldStreamExport: Bool {

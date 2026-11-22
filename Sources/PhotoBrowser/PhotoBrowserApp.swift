@@ -45,6 +45,18 @@ struct PhotoBrowserApp: App {
                 : FileManager.default.currentDirectoryPath
             BurstSelfTest.run(folderPath: path)
         }
+        // 整理 / 孤儿 RAW 自检：PhotoBrowser --selftest-organizer <文件夹> [目标文件夹] [execute]
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-organizer") {
+            let path = CommandLine.arguments.count > index + 1
+                ? CommandLine.arguments[index + 1]
+                : FileManager.default.currentDirectoryPath
+            let destination = CommandLine.arguments.count > index + 2
+                ? CommandLine.arguments[index + 2]
+                : nil
+            let execute = CommandLine.arguments.count > index + 3
+                && CommandLine.arguments[index + 3] == "execute"
+            OrganizerSelfTest.run(folderPath: path, destinationPath: destination, execute: execute)
+        }
     }
 
     var body: some Scene {
@@ -85,6 +97,15 @@ struct AppCommands: Commands {
             Button("AI 编辑") { state.openAIStudio() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(!state.hasSelection)
+
+            Divider()
+
+            Button("整理文件夹…") { state.openOrganizer() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+
+            Button("清理孤儿 RAW…") { state.confirmDeleteOrphanRaws() }
+                .disabled(state.orphanRawCount == 0)
+                .help("RAW 还在、但同组的压缩 RAW 已经删掉的那些文件")
         }
         CommandGroup(after: .toolbar) {
             Toggle("工作区栏", isOn: Binding(

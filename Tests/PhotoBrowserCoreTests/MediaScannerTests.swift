@@ -122,3 +122,40 @@ final class MediaScannerTests: XCTestCase {
         XCTAssertTrue(batches.dropLast().allSatisfy { $0.count == 3 })
     }
 }
+
+/// 排版成品不该被扫成照片。
+///
+/// 成品落在素材目录外面（`赤柱/PhotoBrowser 导出/`），但那**也在工作区里** ——
+/// 不跳过的话，照片墙里会凭空多出一堆不是照片的东西。
+final class ExportFolderScanTests: XCTestCase {
+
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = try TestSupport.makeTempDirectory()
+    }
+
+    override func tearDownWithError() throws {
+        if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    func testExportFolderIsNotScanned() async throws {
+        try TestSupport.writeImage(to: root.appendingPathComponent("真照片.png"), width: 50, height: 50)
+
+        let exportFolder = root.appendingPathComponent(ExportDirectory.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        try TestSupport.writeImage(to: exportFolder.appendingPathComponent("排版成品.png"), width: 50, height: 50)
+
+        var items: [MediaItem] = []
+        for await event in MediaScanner(includeVideos: true).scan(folder: root) {
+            if case .batch(let batch) = event { items.append(contentsOf: batch) }
+        }
+
+        XCTAssertEqual(items.map(\.fileName), ["真照片.png"])
+    }
+
+    func testExportFolderNameMatchesWhatTheExporterUses() {
+        // 扫描器跳过的名字必须和导出器建的名字一模一样。
+        XCTAssertEqual(ExportDirectory.folderName, "PhotoBrowser 导出")
+    }
+}

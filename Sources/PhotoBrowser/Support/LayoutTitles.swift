@@ -19,6 +19,7 @@ extension LayoutKind {
         case .scatterCollage: return "散落拼贴"
         case .threeBand: return "三段式"
         case .filmstrip: return "胶片条"
+        case .stitch: return "长图拼接"
         case .frame: return "相机相框"
         }
     }
@@ -31,6 +32,7 @@ extension LayoutKind {
         case .scatterCollage: return "压暗的底图 + 几张散落的小图"
         case .threeBand: return "上小图条 · 中色带 · 下大图"
         case .filmstrip: return "几张宽画幅纵向叠起来"
+        case .stitch: return "几张原比例照片竖着拼成一条长图"
         case .frame: return "照片加留白，配上机型和曝光参数"
         }
     }
@@ -41,6 +43,7 @@ extension LayoutKind {
         case .scatterCollage: return "底图"
         case .threeBand: return "大图"
         case .filmstrip: return "第 1 条"
+        case .stitch: return "第 1 段"
         default: return nil
         }
     }

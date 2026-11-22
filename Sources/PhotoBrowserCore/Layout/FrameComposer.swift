@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreText
 
 /// 一行文字最终落在哪儿。坐标是画布像素。
 public struct FrameTextPlacement: Sendable, Equatable {
@@ -16,6 +17,10 @@ public struct FrameTextPlacement: Sendable, Equatable {
     public var rotation: CGFloat
     /// 不透明度 0–1。
     public var opacity: CGFloat
+    /// 落在哪条带上。避让逻辑只看下留白那条。
+    public var region: FrameAnchor.Region
+    /// 同组标记。同组的几行是当成一个整体垂直居中的，避让时整组一起挪。
+    public var group: String?
 
     public init(
         string: String,
@@ -27,7 +32,9 @@ public struct FrameTextPlacement: Sendable, Equatable {
         color: LayoutColor,
         tracking: CGFloat,
         rotation: CGFloat,
-        opacity: CGFloat = 1
+        opacity: CGFloat = 1,
+        region: FrameAnchor.Region = .bottom,
+        group: String? = nil
     ) {
         self.string = string
         self.anchorPoint = anchorPoint
@@ -39,6 +46,8 @@ public struct FrameTextPlacement: Sendable, Equatable {
         self.tracking = tracking
         self.rotation = rotation
         self.opacity = opacity
+        self.region = region
+        self.group = group
     }
 }
 
@@ -129,7 +138,8 @@ public enum FrameComposer {
                 rect: placed.rect,
                 tint: tint(for: logo, variant: variant),
                 opacity: logo.opacity,
-                rotation: placed.rotation))
+                rotation: placed.rotation,
+                region: effectiveAnchor.region))
         }
 
         // 贴纸。摆放走的是和标志同一个函数，所以贴纸在横图竖图上的行为是一致的。
@@ -151,8 +161,11 @@ public enum FrameComposer {
 
         var texts: [FrameTextPlacement] = []
         for (element, string) in resolvedElements(template: template, info: info, suppressed: covered) {
+            // 双标模板里「另一个标志没出现」时，这行的锚点会跟着换 ——
+            // 避让要看的是换过之后的带子，所以用同一个锚点算。
+            let effectiveAnchor = element.anchor.applying(solo ? element.soloAnchor : nil)
             let anchor = resolveAnchor(
-                element.anchor.applying(solo ? element.soloAnchor : nil),
+                effectiveAnchor,
                 canvas: canvas,
                 pad: pad,
                 reference: reference,
@@ -170,8 +183,17 @@ public enum FrameComposer {
                 color: element.color,
                 tracking: element.tracking * element.size * reference * scale,
                 rotation: element.rotation,
-                opacity: element.opacity))
+                opacity: element.opacity,
+                region: effectiveAnchor.region,
+                group: element.group))
         }
+
+        // 标志和文字贴太近时把两者分开 —— 见 `separateFrameLogos`。
+        separateFrameLogos(
+            logos: &placements,
+            texts: &texts,
+            canvas: canvas,
+            reference: reference)
 
         return FrameComposition(
             canvasSize: canvas,
@@ -181,6 +203,130 @@ public enum FrameComposer {
             logos: placements,
             stickers: stickers,
             scrim: template.scrim)
+    }
+
+    // MARK: - 标志与文字避让
+
+    /// 标志和文字贴太近时把两者分开。
+    ///
+    /// 相框模板是按「品牌字标」排的，字标又宽又矮；换成 Apple 这种竖高图形标志后，
+    /// 同样尺寸要高出一大截，不处理就会压到底下那行参数文字上。
+    ///
+    /// 留白放大之后尤其明显：带子变高，标志不再被压缩进带子里，
+    /// 于是正好压在下留白那行字上（`bar-exif` 的参数行、`bar-id` 的镜头行最明显）。
+    ///
+    /// 规则：**谁在下面谁让**——
+    ///
+    /// - 标志在上面（中心比文字高）：文字先往下挪，挪到底了再把标志往上顶。
+    /// - 标志在下面：标志先往下挪，挪到底了再把文字往上顶。
+    ///
+    /// 同组的几行会**整组一起挪** —— 组内是垂直居中的一整块，
+    /// 只挪其中一行会把那块的居中关系弄歪。
+    static func separateFrameLogos(
+        logos: inout [FrameLogoPlacement],
+        texts: inout [FrameTextPlacement],
+        canvas: CGSize,
+        reference: CGFloat
+    ) {
+        let gap = max(6, reference * 0.018)
+        let bottomMargin = reference * 0.004
+
+        for logoIndex in logos.indices {
+            // 只有下留白那条带上的标志会跟参数行挤在一起；转了 90° 的也不参与。
+            guard logos[logoIndex].rotation == 0, logos[logoIndex].region == .bottom else { continue }
+
+            for textIndex in texts.indices {
+                guard texts[textIndex].rotation == 0, texts[textIndex].region == .bottom else { continue }
+
+                let text = texts[textIndex]
+                let metrics = measure(text)
+                guard metrics.width > 0 else { continue }
+
+                let textLeft: CGFloat
+                switch text.align {
+                case .start: textLeft = text.anchorPoint.x
+                case .center: textLeft = text.anchorPoint.x - metrics.width / 2
+                case .end: textLeft = text.anchorPoint.x - metrics.width
+                }
+                let textRight = textLeft + metrics.width
+                let textTop = text.anchorPoint.y - metrics.height / 2
+                let textBottom = text.anchorPoint.y + metrics.height / 2
+
+                let logo = logos[logoIndex]
+                // 两个矩形没交叠就没什么要避让的。
+                guard logo.rect.maxX > textLeft, logo.rect.minX < textRight,
+                      logo.rect.maxY > textTop, logo.rect.minY < textBottom else { continue }
+
+                if logo.rect.midY <= text.anchorPoint.y {
+                    // 标志在上：文字往下挪，文字到底了再把标志往上顶。
+                    var shift = logo.rect.maxY + gap - textTop
+                    let room = canvas.height - textBottom - bottomMargin
+                    let down = min(shift, max(0, room))
+                    if down > 0 {
+                        shiftLines(&texts, group: text.group, index: textIndex, dy: down)
+                    }
+                    shift -= down
+                    if shift > 0 {
+                        var rect = logos[logoIndex].rect
+                        rect.origin.y = max(0, rect.origin.y - shift)
+                        logos[logoIndex].rect = rect
+                    }
+                } else {
+                    // 标志在下：标志往下挪，标志到底了再把文字往上顶。
+                    var shift = textBottom + gap - logo.rect.minY
+                    let room = canvas.height - logo.rect.maxY - bottomMargin
+                    let down = min(shift, max(0, room))
+                    if down > 0 {
+                        var rect = logos[logoIndex].rect
+                        rect.origin.y += down
+                        logos[logoIndex].rect = rect
+                    }
+                    shift -= down
+                    if shift > 0 {
+                        shiftLines(&texts, group: text.group, index: textIndex, dy: -shift)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 把一行文字（或它所在的整组）一起往下挪 `dy`。
+    ///
+    /// 同组的几行在锚点处是垂直居中的一个整体，所以要整组挪；
+    /// 不成组的行只挪它自己。
+    private static func shiftLines(
+        _ texts: inout [FrameTextPlacement],
+        group: String?,
+        index: Int,
+        dy: CGFloat
+    ) {
+        guard let group else {
+            texts[index].anchorPoint.y += dy
+            return
+        }
+        for position in texts.indices where texts[position].group == group {
+            texts[position].anchorPoint.y += dy
+        }
+    }
+
+    /// 量一行字的实际尺寸：宽和高。
+    ///
+    /// 高取 `ascent + descent`（整行的高度），不是字号的近似值 ——
+    /// 避让判断要按真实占位算，不然行与行贴得近一点就判不出来。
+    static func measure(_ text: FrameTextPlacement) -> (width: CGFloat, height: CGFloat) {
+        let font = LayoutRenderer.frameFont(role: text.role, size: text.pointSize, weight: text.weight)
+        var attributes: [CFString: Any] = [kCTFontAttributeName: font]
+        if text.tracking != 0 { attributes[kCTKernAttributeName] = text.tracking }
+        guard let attributed = CFAttributedStringCreate(
+                nil, text.string as CFString, attributes as CFDictionary) else {
+            return (0, text.pointSize)
+        }
+        let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        return (width, max(1, ascent + descent))
     }
 
     // MARK: - 文字解析

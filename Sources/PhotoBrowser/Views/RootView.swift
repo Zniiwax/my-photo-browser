@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotoBrowserCore
 
 struct RootView: View {
     @ObservedObject var state: AppState
@@ -50,6 +51,30 @@ struct RootView: View {
         .sheet(item: $state.aiStudio) { request in
             AIStudioView(state: state, request: request)
         }
+        .sheet(item: $state.organizer) { request in
+            OrganizerView(state: state, request: request)
+        }
+        .confirmationDialog(
+            "清理孤儿 RAW？",
+            isPresented: Binding(
+                get: { state.orphanRawCleanupRequest != nil },
+                set: { if !$0 { state.cancelOrphanRawCleanup() } }),
+            titleVisibility: .visible
+        ) {
+            Button("移到废纸篓", role: .destructive) { state.performOrphanRawCleanup() }
+            Button("取消", role: .cancel) { state.cancelOrphanRawCleanup() }
+        } message: {
+            if let request = state.orphanRawCleanupRequest {
+                Text(orphanCleanupMessage(request))
+            }
+        }
+    }
+
+    /// 确认框里的话：说清楚要删多少、占多大、删了会怎样。
+    private func orphanCleanupMessage(_ request: OrphanRawCleanupRequest) -> String {
+        let samples = request.samples.joined(separator: "、")
+        let more = request.count > request.samples.count ? " 等" : ""
+        return "\(request.count) 个 RAW 的同组文件已经没了，删掉能腾出 \(MediaFormat.bytes(request.totalBytes))。\(samples)\(more) 会移到废纸篓，可以撤销。"
     }
 
     /// 网格键盘接线。

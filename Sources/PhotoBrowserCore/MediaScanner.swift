@@ -138,7 +138,11 @@ public struct MediaScanner: Sendable {
                         if isDirectory {
                             // 不跟随符号链接，避免环路；不进入 App 包（如 .photoslibrary）。
                             let isPackage = values?.isPackage ?? false
-                            if !isSymlink && !isPackage && current.depth + 1 <= maxDepth {
+                            // 也不进自己的导出目录 —— 里面装的是排版成品（PNG/JPG），
+                            // 扫进来只会在照片墙里多出一堆不是照片的东西。
+                            let isExportFolder = entry.lastPathComponent == ExportDirectory.folderName
+                            if !isSymlink && !isPackage && !isExportFolder
+                                && current.depth + 1 <= maxDepth {
                                 subdirectories.append(entry)
                             }
                             continue

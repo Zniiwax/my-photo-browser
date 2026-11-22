@@ -14,6 +14,8 @@ struct LayoutStudioView: View {
     @State private var photoDrag: LayoutStudioModel.PhotoDrag?
     /// 正在拖的那张小图（散落拼贴的自由摆位）。
     @State private var tileDrag: LayoutStudioModel.TileDrag?
+    /// 正在捏合的那张小图（散落拼贴的缩放）。
+    @State private var tileScale: LayoutStudioModel.TileScale?
     /// 这一段拖动已经开始 —— 命中与否都记，免得每帧都重新命中一次。
     @State private var isDraggingPhoto = false
     @Environment(\.dismiss) private var dismiss
@@ -417,7 +419,7 @@ struct LayoutStudioView: View {
                         if model.canMovePhotos || model.canMoveTiles {
                             HStack(alignment: .top, spacing: 8) {
                                 Text(model.canMoveTiles
-                                     ? "拖动小图挪位置 · 按住 ⌥ 拖动换照片的裁切"
+                                     ? "拖动小图挪位置 · 触控板捏合缩放小图 · 按住 ⌥ 拖动换照片的裁切"
                                      : "在预览上拖动照片，换它露出来的那一块")
                                     .font(DS.Text.caption)
                                     .foregroundStyle(.secondary)
@@ -425,6 +427,12 @@ struct LayoutStudioView: View {
                                 Spacer(minLength: 0)
                                 if model.hasManualFocus {
                                     Button("重置位置") { model.resetPhotoFocus() }
+                                        .buttonStyle(.link)
+                                        .font(DS.Text.caption)
+                                        .fixedSize()
+                                }
+                                if model.hasScaledTiles {
+                                    Button("还原小图") { model.resetTileScales() }
                                         .buttonStyle(.link)
                                         .font(DS.Text.caption)
                                         .fixedSize()
@@ -535,8 +543,10 @@ struct LayoutStudioView: View {
             // 0 是合法值：就是不要这条色带，小图条和大图直接相接。
             slider("色带高度", value: $model.options.midRatio, range: 0...0.30, format: percent)
         case .filmstrip:
-            slider("条缝", value: $model.options.seamRatio, range: 0.005...0.06, format: percent)
+            slider("条缝", value: $model.options.seamRatio, range: 0...0.06, format: percent)
             stepper("条数", value: $model.options.frames, range: 1...5)
+        case .stitch:
+            slider("拼接间距", value: $model.options.stitchGap, range: 0...40, format: pixels)
         case .frame:
             frameOptions
         }
@@ -818,6 +828,11 @@ struct LayoutStudioView: View {
         String(format: "%.0f%%", value * 100)
     }
 
+    /// 像素值（长图拼接的段间距用）。
+    private func pixels(_ value: Double) -> String {
+        String(format: "%.0f px", value)
+    }
+
     // MARK: - 颜色
 
     private func colorRow(_ role: String) -> some View {
@@ -1050,6 +1065,26 @@ struct LayoutStudioView: View {
                             photoDrag = nil
                             tileDrag = nil
                             isDraggingPhoto = false
+                        })
+                // 触控板捏合：缩放指到的那张小图。
+                // 和拖动同时存在 —— 鼠标拖动挪位置，双指捏合缩放大小。
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            guard let canvas = model.currentPlan?.canvasSize else { return }
+                            if tileScale == nil {
+                                guard let start = canvasPoint(
+                                    from: value.startLocation, canvas: canvas, viewport: proxy.size),
+                                      let scale = model.beginTileScale(atCanvasPoint: start) else {
+                                    return
+                                }
+                                tileScale = scale
+                            }
+                            guard let scale = tileScale else { return }
+                            model.updateTileScale(scale, magnification: value.magnification)
+                        }
+                        .onEnded { _ in
+                            tileScale = nil
                         })
         }
     }

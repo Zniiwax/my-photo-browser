@@ -10,7 +10,8 @@ public enum LayoutPlanner {
     public static func plan(
         kind: LayoutKind,
         options: LayoutOptions,
-        sources: [CGImage]
+        sources: [CGImage],
+        preview: Bool = false
     ) -> LayoutPlan? {
         let rule = kind.inputRule
         // 用引擎的底线，不是界面的下限 —— 单张也允许出图（走兜底方案）。
@@ -39,6 +40,8 @@ public enum LayoutPlanner {
             return threeBand(options: options, sources: used, notes: notes)
         case .filmstrip:
             return filmstrip(options: options, sources: used, notes: notes)
+        case .stitch:
+            return stitch(options: options, sources: used, notes: notes, preview: preview)
         case .frame:
             return frame(options: options, sources: used, notes: notes)
         }
@@ -202,31 +205,36 @@ public enum LayoutPlanner {
             margin: Double(options.margin))
 
         var placed: [CGRect] = []
+        var basePlaced: [CGRect] = []
+        let canvas = CGSize(width: width, height: height)
         for (index, box) in boxes.enumerated() {
-            var rect = CGRect(
+            // 原始矩形：未缩放、未加位移。缩放和拖拽都以它为基准。
+            let base = CGRect(
                 x: pyRound(box.minX * CGFloat(width)),
                 y: pyRound(box.minY * CGFloat(height)),
                 width: pyRound(box.width * CGFloat(width)),
                 height: pyRound(box.height * CGFloat(height)))
-            // 手动拖过的小图：位移按画布比例存，挪完不许整块跑出画布。
-            if let offset = options.tileOffsets[index] {
-                rect.origin.x = clampOrigin(
-                    rect.origin.x + CGFloat(pyRound(offset.x * CGFloat(width))),
-                    extent: rect.width, limit: CGFloat(width))
-                rect.origin.y = clampOrigin(
-                    rect.origin.y + CGFloat(pyRound(offset.y * CGFloat(height))),
-                    extent: rect.height, limit: CGFloat(height))
-            }
+            // 捏合缩放：绕锚点缩放，缩放的是小图本身（导出也跟着变）。
+            // 倍率上限跟着画布走 —— 小图不许比画布还大，否则整块露不出来。
+            let upper = ScatterTile.upperScale(base: base, canvas: canvas)
+            let scale = ScatterTile.clampedScale(options.tileScales[index] ?? 1, upper: upper)
+            let anchor = options.tileAnchors[index] ?? CGPoint(x: 0.5, y: 0.5)
+            let offset = options.tileOffsets[index] ?? .zero
+            let raw = ScatterTile.scaled(
+                base: base, scale: scale, anchor: anchor, offset: offset, canvas: canvas)
+            // 小图始终完整落在画布内：超出就钉在边上。
+            let rect = ScatterTile.clamped(raw, canvas: canvas)
             layers.append(.photo(
                 source: pool[index],
                 rect: rect,
                 focus: options.focus(forSource: pool[index].index)))
             placed.append(rect)
+            basePlaced.append(base)
         }
 
         return LayoutPlan(
             kind: .scatterCollage,
-            canvasSize: CGSize(width: width, height: height),
+            canvasSize: canvas,
             layers: layers,
             geometry: [
                 "tiles": Double(count),
@@ -236,6 +244,7 @@ public enum LayoutPlanner {
                 "dim": options.background == .photo ? Double(options.dim) : 0
             ],
             tileRects: placed,
+            tileBaseRects: basePlaced,
             sourceIndices: pool.map(\.index),
             notes: noteKinds)
     }
@@ -428,17 +437,62 @@ public enum LayoutPlanner {
             notes: noteKinds)
     }
 
+    // MARK: - 07 长图拼接
+
+    /// 长图拼接：几张照片竖着叠成一条长图。
+    ///
+    /// 每段保持自己的宽高比，不裁切 —— 所以这一族是「看全部」而不是「取景」。
+    /// 画布的高度由照片张数决定，宽度固定 1080；总长超过上限时整张等比缩小。
+    static func stitch(
+        options: LayoutOptions,
+        sources: [CGImage],
+        notes: [LayoutNoteKind],
+        preview: Bool
+    ) -> LayoutPlan {
+        let aspects = sources.map { image -> CGFloat in
+            guard image.width > 0, image.height > 0 else { return 1 }
+            return CGFloat(image.height) / CGFloat(image.width)
+        }
+        let geometry = StitchLayout.geometry(
+            aspects: aspects,
+            gap: options.stitchGap,
+            scale: options.canvasScale.multiplier,
+            preview: preview)
+        let width = geometry.width
+        let height = geometry.height
+
+        var layers: [LayoutLayer] = [
+            // 段与段之间的空隙露出这个底色。
+            .solid(rect: CGRect(x: 0, y: 0, width: width, height: height), color: .paper)
+        ]
+        for cell in geometry.cells where sources.indices.contains(cell.index) {
+            layers.append(.photo(
+                source: PhotoSource(index: cell.index),
+                rect: CGRect(x: 0, y: cell.y, width: width, height: cell.height),
+                focus: options.focus(forSource: cell.index)))
+        }
+
+        return LayoutPlan(
+            kind: .stitch,
+            canvasSize: CGSize(width: width, height: height),
+            layers: layers,
+            colors: ["bg_color": .paper],
+            geometry: [
+                "stitch_width": Double(width),
+                "stitch_height": Double(height),
+                "stitch_gap": Double(geometry.gap),
+                "stitch_cells": Double(geometry.cells.count)
+            ],
+            sourceIndices: geometry.cells.map(\.index),
+            notes: notes)
+    }
+
     // MARK: - 公共
 
     /// Python 的 `int(round(x))` 用的是银行家舍入，跟着它走才能和 skill 版对齐。
     static func pyRound(_ value: CGFloat) -> Int {
         guard value.isFinite else { return 0 }
         return Int(value.rounded(.toNearestOrEven))
-    }
-
-    /// 把一个原点夹进「整块还在画布里」的范围。
-    static func clampOrigin(_ value: CGFloat, extent: CGFloat, limit: CGFloat) -> CGFloat {
-        min(max(value, 0), max(0, limit - extent))
     }
 
     /// 画布尺寸。`auto` 只在内缩单图里是默认值，但它对任何排版都安全可用。

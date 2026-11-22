@@ -17,6 +17,10 @@ struct HeaderBar: View {
 
             Spacer(minLength: 8)
 
+            if !state.roots.isEmpty {
+                ratingFilterMenu
+            }
+
             searchField
 
             if let progress = state.analysisProgress {
@@ -57,6 +61,13 @@ struct HeaderBar: View {
                 layoutMenu
             }
 
+            // 「整理」常驻在顶栏。
+            //
+            // 之前这个功能只挂在菜单栏的「文件」菜单里 —— 那是摄影软件的老习惯，
+            // 但这个 App 的大部分人根本不会去翻菜单栏，所以入口等于没有。
+            // 「把一堆文件放一起 → 点一下分好类」是**主界面上的动作**，就该有个按钮。
+            organizeButton
+
             if !state.roots.isEmpty {
                 menu
             }
@@ -66,12 +77,17 @@ struct HeaderBar: View {
         .background(.bar)
     }
 
-    /// 有选中项时出现：数量 + 删除 + 取消。
+    /// 有选中项时出现：数量 + 分享 + 删除 + 取消。
     private var selectionBar: some View {
         HStack(spacing: 10) {
             Text("已选 \(state.selectionCount) 项")
                 .font(DS.Text.primaryEmphasis)
                 .monospacedDigit()
+
+            // 挑完片往手机上发：AirDrop 走系统分享面板，iPhone / iPad / Mac 都能收。
+            AirDropButton(
+                urls: state.orderedSelection.map(\.url),
+                title: "AirDrop")
 
             Button("移到废纸篓") { state.deleteSelection() }
                 .buttonStyle(.borderless)
@@ -88,6 +104,37 @@ struct HeaderBar: View {
         .background(DS.Surface.card, in: Capsule())
         .overlay(Capsule().strokeBorder(DS.Surface.hairline))
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
+    }
+
+    /// 星级筛选。
+    ///
+    /// 之前这个功能在「•••」菜单里，功能是有的、但入口太深 ——
+    /// 「按星级挑片」是每天都要做的动作，应该一眼能点到。
+    /// 筛选生效时图标填实、旁边显示门槛数（`★4`）。
+    private var ratingFilterMenu: some View {
+        Menu {
+            Button("不限星级") { state.filter.minimumRating = 0 }
+            Divider()
+            ForEach(1...5, id: \.self) { value in
+                Button("≥ \(value) 星") { state.filter.minimumRating = value }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: state.filter.minimumRating > 0 ? "star.fill" : "star")
+                    .font(DS.Text.icon)
+                if state.filter.minimumRating > 0 {
+                    Text("\(state.filter.minimumRating)")
+                        .font(DS.Text.secondaryNumber)
+                        .monospacedDigit()
+                }
+            }
+            .foregroundStyle(state.filter.minimumRating > 0 ? Color.accentColor : Color.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(state.filter.minimumRating > 0
+              ? "当前只看评分不低于 \(state.filter.minimumRating) 星的照片（点一下改）"
+              : "按评分筛选：只看打了几星以上的照片")
     }
 
     /// 搜索框：中文词走标签映射（日落 / 花 / 月亮），英文直接写标签名，也会匹配文件名。
@@ -203,6 +250,18 @@ struct HeaderBar: View {
               : "先选中照片：单击缩略图就是选中，⌘ 点击加选，⇧ 点击连选")
     }
 
+    /// 「整理」按钮：按日期 / 类型把一堆散着的文件分类好。
+    private var organizeButton: some View {
+        Button {
+            state.openOrganizer()
+        } label: {
+            Label("整理", systemImage: "folder.badge.gearshape")
+                .font(DS.Text.primary)
+        }
+        .buttonStyle(.plain)
+        .help("把一堆 RAW / HIF / 照片 / 视频按「照片·视频 → 日期 → 类型」分类好（⌘⇧O）")
+    }
+
     /// 标题区：App 名或当前文件夹名 + 数量副标题。
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -309,6 +368,15 @@ struct HeaderBar: View {
             Button("重新扫描") { state.rescan() }
                 .disabled(state.isScanning)
 
+            Button("整理文件夹…") { state.openOrganizer() }
+                .help("按「照片·视频 → 日期 → 类型」把一堆散着的文件分类好")
+
+            Button("清理孤儿 RAW…") { state.confirmDeleteOrphanRaws() }
+                .disabled(state.orphanRawCount == 0)
+                .help("RAW 还在、但同组的压缩 RAW 已经删掉的那些文件")
+
+            Divider()
+
             Button(state.isAnalyzing ? "停止分析" : "分析照片内容（AI 分类）") {
                 state.isAnalyzing ? state.cancelAnalysis() : state.analyzeLibrary()
             }
@@ -329,6 +397,15 @@ struct HeaderBar: View {
                 按「拍摄时间相邻 + 画面几乎一样」分组，把每组里非首选的标成「淘汰」。
                 只打旗标，不删文件 —— 复核完可以自己清掉或移进废纸篓。
                 """)
+
+            Button("清除所有「淘汰」标记") { state.clearAllRejectFlags() }
+                .help("把全库的「淘汰」标记一次清掉（星级和标签不动）")
+
+            Divider()
+
+            Button("AirDrop 分享\(state.shareSourceDescription)") { state.airDropShare() }
+                .disabled(state.shareableItems.isEmpty)
+                .help("用 AirDrop 把筛选出来的（或者选中的）文件发到附近的设备")
 
             Divider()
 

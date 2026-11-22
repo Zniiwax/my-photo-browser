@@ -106,6 +106,14 @@ public struct LayoutOptions: Sendable, Equatable {
     ///
     /// 界面上把某张小图拖到别处就写在这里；没记录的按随机摆法来。
     public var tileOffsets: [Int: CGPoint] = [:]
+    /// 逐张小图的倍率：键是小图下标，1 = 原大小。
+    ///
+    /// 触控板捏合缩放写在这里；缩放的是小图本身，直接影响导出的成品。
+    public var tileScales: [Int: CGFloat] = [:]
+    /// 逐张小图缩放的锚点：键是小图下标，值是小图内的归一化位置（0–1）。
+    ///
+    /// 缩放围绕这个点进行 —— 捏哪儿哪儿不动。没记录时用小图中心。
+    public var tileAnchors: [Int: CGPoint] = [:]
     /// 底图压暗程度 0–1。
     public var dim: CGFloat = 0.30
     public var background: Background = .photo
@@ -125,6 +133,13 @@ public struct LayoutOptions: Sendable, Equatable {
     /// 条缝占画布高度的比例。
     public var seamRatio: CGFloat = 0.022
     public var seamColor: LayoutColor = .seam
+
+    // MARK: 07 长图拼接
+
+    /// 段与段之间的间距，单位是「以 1080 宽为基准的像素」。
+    ///
+    /// 实际渲染时按长图宽度等比缩放，所以 1080 宽时这个数就是真实间距。
+    public var stitchGap: CGFloat = 0
 
     public init() {}
 
@@ -151,6 +166,10 @@ public struct LayoutOptions: Sendable, Equatable {
         case .filmstrip:
             options.ratio = .r3x4
             options.seamRatio = 0.022
+        case .stitch:
+            // 长图拼接的画布是「几段竖着叠起来」，高度由照片张数决定，不用比例预设。
+            options.ratio = .auto
+            options.stitchGap = 0
         case .frame:
             // 相框的画布是「照片 + 留白」，跟照片自己的尺寸走，不用比例预设。
             options.ratio = .auto

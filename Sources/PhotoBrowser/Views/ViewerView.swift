@@ -59,7 +59,14 @@ struct ViewerView: View {
 
                     if showInfoPanel {
                         Divider().overlay(theme.hairline)
-                        ViewerInfoPanel(item: item, details: model.details)
+                        ViewerInfoPanel(
+                            item: item,
+                            details: model.details,
+                            rating: state.rating(for: item.id),
+                            onRate: { value in state.setRating(value, for: [item.id]) },
+                            companions: state.companions(of: item),
+                            onDeleteCompanions: { state.deleteCompanions(of: item) },
+                            isOrphanRaw: state.isOrphanRaw(item))
                             .onHover { pointerState.isOverPanel = $0 }
                     }
                 }

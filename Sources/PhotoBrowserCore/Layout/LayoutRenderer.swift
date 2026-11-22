@@ -66,8 +66,10 @@ public enum LayoutRenderer {
 
             case .photo(let source, let rect, let focus):
                 guard let image = resolve(source, in: sources) else { continue }
-                if plan.kind == .scatterCollage,
-                   plan.tileIndex(forRect: rect) != nil {
+                if plan.kind == .stitch
+                    || (plan.kind == .scatterCollage
+                        && plan.tileIndex(forRect: rect) != nil) {
+                    // 长图拼接和小图：整张都要露出来，不能裁。
                     drawContain(image, in: rect, context: context)
                 } else {
                     drawCover(image, in: rect, focus: focus, context: context)

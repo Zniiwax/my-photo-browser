@@ -280,6 +280,31 @@ public final class MediaCatalog: @unchecked Sendable {
         }
     }
 
+    /// 清掉所有「淘汰」标记，返回清掉了几条。
+    ///
+    /// 为什么需要它：「连拍去重」认错了的时候（把同一张照片的 RAW 和压缩 RAW
+    /// 当成了两张重复），一下就能标掉几百个 —— 逐张去按「清除旗标」太慢了。
+    /// 星级和标签都不动，只清旗标。
+    public func clearRejectFlags() throws -> Int {
+        let paths = try pathsWithFlag(.reject)
+        guard !paths.isEmpty else { return 0 }
+        try database.transaction {
+            for path in paths {
+                try update(path) { $0.flag = .none }
+            }
+        }
+        return paths.count
+    }
+
+    /// 带某个旗标的所有路径。
+    public func pathsWithFlag(_ flag: PhotoFlag) throws -> [String] {
+        var result: [String] = []
+        try database.query("SELECT path FROM photo WHERE flag = ?;", [.text(flag.rawValue)]) { row in
+            if let path = row.text(0) { result.append(path) }
+        }
+        return result
+    }
+
     public func setLabels(
         _ labels: [String],
         modelID: String = currentModelID,

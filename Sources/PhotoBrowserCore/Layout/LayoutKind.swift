@@ -7,6 +7,7 @@ public enum LayoutKind: String, CaseIterable, Sendable, Identifiable {
     case scatterCollage = "scatter-collage"
     case threeBand = "three-band"
     case filmstrip
+    case stitch
     case frame
 
     public var id: String { rawValue }
@@ -52,7 +53,7 @@ extension LayoutKind {
     public var usesSampledColor: Bool {
         switch self {
         case .colorBlockSingle, .insetPhoto, .threeBand: return true
-        case .scatterCollage, .filmstrip, .frame: return false
+        case .scatterCollage, .filmstrip, .stitch, .frame: return false
         }
     }
 
@@ -77,6 +78,9 @@ extension LayoutKind {
         case .filmstrip:
             // 默认 3 条；2 张起就能用 —— 不够条数时按顺序循环复用（界面会提示）。
             return LayoutInputRule(minimum: 2, recommended: 3, maximum: 3, perInput: false)
+        case .stitch:
+            // 长图拼接：2 张起，没有上限 —— 段数多了会按上限自动收窄整条长图。
+            return LayoutInputRule(minimum: 2, recommended: 6, maximum: nil, perInput: false)
         case .frame:
             // 给单张照片加相框，每张各出一张。
             return LayoutInputRule(minimum: 1, recommended: 1, maximum: 1, perInput: true)

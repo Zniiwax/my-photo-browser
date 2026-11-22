@@ -132,7 +132,10 @@ public enum ExportNaming {
     }
 }
 
-/// 导出目录的默认值：`~/Downloads/PhotoBrowser 导出`，取不到就退回临时目录。
+/// 导出目录：`~/Downloads/PhotoBrowser 导出`，取不到就退回临时目录。
+///
+/// 但**有素材时**不该用这个默认位置 —— 成品应该放在素材**旁边**，
+/// 而不是丢进「下载」里让人找不到。规则见 `suggested(for:)`。
 public enum ExportDirectory {
     public static var suggested: URL {
         let manager = FileManager.default
@@ -144,6 +147,83 @@ public enum ExportDirectory {
 
     /// 导出目录在「下载」里的文件夹名。
     public static let folderName = "PhotoBrowser 导出"
+
+    /// 按素材的位置算导出目录。
+    ///
+    /// 规则：**在素材所在目录的外面新建一个文件夹**。
+    ///
+    /// 举例：素材是 `赤柱/HIF/` 里的那些 HIF，导出成品就放在
+    /// `赤柱/PhotoBrowser 导出/` —— 是 HIF 的同级，但不在 HIF 里面。
+    ///
+    /// 为什么要在外面：
+    ///
+    /// 1. **不污染素材**。成品是 PNG/JPG，放回素材目录里会被 App 自己扫进来，
+    ///    照片墙里凭空多出一堆不是照片的东西（所以扫描器也专门跳过了这个目录）。
+    /// 2. **不干扰整理**。整理器（camera-organizer 那套）跑的时候，
+    ///    素材目录里多出来的成品会被当成待整理的文件搬走。
+    /// 3. **找得到**。成品和素材摆在一起，人一眼就知道「这批排版是从哪儿来的」。
+    ///
+    /// 素材分散在多个目录时，取它们的**共同父目录**
+    /// （`HIF/` + `RAW/` → `赤柱/`）。
+    /// 共同父目录太浅（比如到了 `/Volumes` 这种地方）就退回「下载」——
+    /// 那说明素材散得到没边了，放哪儿都不对。
+    public static func suggested(for materialURLs: [URL]) -> URL {
+        let directories = Set(materialURLs.map { $0.deletingLastPathComponent().path })
+        guard !directories.isEmpty else { return suggested }
+
+        let base: String
+        if directories.count == 1, let only = directories.first {
+            // 只有一个来源目录 → 在它的**外面**建文件夹。
+            base = (only as NSString).deletingLastPathComponent
+        } else {
+            base = commonAncestor(of: Array(directories)) ?? ""
+        }
+
+        guard isSensible(base) else { return suggested }
+        return URL(fileURLWithPath: base, isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// 一组路径的最长公共父目录。
+    static func commonAncestor(of paths: [String]) -> String? {
+        guard var common = paths.first else { return nil }
+        for path in paths.dropFirst() {
+            // 把 common 往后退，直到它能装下 path。
+            while !common.isEmpty && !isAncestor(common, of: path) {
+                let parent = (common as NSString).deletingLastPathComponent
+                if parent == common { break }   // 已经是根了，退不动
+                common = parent
+            }
+        }
+        return common.isEmpty ? nil : common
+    }
+
+    /// `ancestor` 是不是 `path` 的祖先目录（或就是它）。
+    static func isAncestor(_ ancestor: String, of path: String) -> Bool {
+        if ancestor == "/" { return true }
+        if ancestor == path { return true }
+        return path.hasPrefix(ancestor + "/")
+    }
+
+    /// 这个目录适合当导出位置吗？
+    ///
+    /// 素材散得太开的时候，共同父目录会一路退到 `/Volumes`、`/Users` 这种地方 ——
+    /// 在那儿建文件夹既没意义又容易和别的东西混在一起。
+    static func isSensible(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), path != "/" else { return false }
+        let home = NSHomeDirectory()
+        if path == home { return false }
+        // 主目录的上一层（/Users）也不行 —— 太浅了。
+        if (home as NSString).deletingLastPathComponent == path { return false }
+        if blockedAncestors.contains(path) { return false }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    /// 这些位置不适合拿来放导出成品。
+    private static let blockedAncestors: Set<String> = [
+        "/", "/Users", "/Volumes", "/System", "/Applications", "/Library",
+        "/private", "/tmp", "/opt", "/usr", "/var", "/etc", "/bin", "/sbin",
+    ]
 }
 
 /// 「在访达中显示」应该指向哪儿。

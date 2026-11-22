@@ -45,6 +45,11 @@ public struct LayoutPlan: Sendable, Equatable {
     public let geometry: [String: Double]
     /// 散落拼贴的小图落点，顺序即绘制顺序。
     public let tileRects: [CGRect]
+    /// 散落拼贴小图的「原始矩形」：未缩放、未加位移。
+    ///
+    /// 缩放的锚点和拖拽边界都要以它为基准 —— `tileRects` 里是缩放后的结果，
+    /// 从那里反推不出原始矩形。
+    public let tileBaseRects: [CGRect]
     /// 实际用到第几张输入照片（含兜底时产生的副本）。
     public let sourceIndices: [Int]
     /// 取色用的是哪一层（色块 / 底色 / 色带对应的那张照片）。
@@ -68,6 +73,7 @@ public struct LayoutPlan: Sendable, Equatable {
         sampledColors: Set<String> = [],
         geometry: [String: Double] = [:],
         tileRects: [CGRect] = [],
+        tileBaseRects: [CGRect] = [],
         sourceIndices: [Int] = [],
         colorSourceLayerIndex: Int? = nil,
         frameTexts: [FrameTextPlacement] = [],
@@ -83,6 +89,7 @@ public struct LayoutPlan: Sendable, Equatable {
         self.sampledColors = sampledColors
         self.geometry = geometry
         self.tileRects = tileRects
+        self.tileBaseRects = tileBaseRects
         self.sourceIndices = sourceIndices
         self.colorSourceLayerIndex = colorSourceLayerIndex
         self.frameTexts = frameTexts
