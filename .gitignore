@@ -19,3 +19,13 @@ Fixtures/
 # macOS
 .DS_Store
 ._*
+
+# 子任务用的临时构建目录
+.build-*/
+
+# Python（camera-organizer）
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
