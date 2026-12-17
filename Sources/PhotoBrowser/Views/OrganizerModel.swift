@@ -3,7 +3,7 @@ import PhotoBrowserCore
 
 /// 「整理文件夹」面板的打开请求。
 ///
-/// 用 `.sheet(item:)` 挂载，和排版 / AI 两个面板一个套路：请求本身带 id，
+/// 用 `.sheet(item:)` 挂载，和排版面板一样：请求本身带 id，
 /// 面板关掉时把它置空即可，不用额外维护一个 Bool。
 struct OrganizerRequest: Identifiable {
     let id = UUID()

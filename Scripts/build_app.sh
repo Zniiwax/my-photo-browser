@@ -11,6 +11,7 @@ DISPLAY_NAME="摄影文件夹浏览器"
 
 echo "==> swift build -c $CONFIG"
 swift build -c "$CONFIG" --product "$APP_NAME"
+swift build -c "$CONFIG" --product photobrowser-mcp
 
 BIN_PATH="$(swift build -c "$CONFIG" --show-bin-path)/$APP_NAME"
 APP="$ROOT/Dist/$APP_NAME.app"
@@ -19,6 +20,7 @@ echo "==> 组装 $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH" "$APP/Contents/MacOS/$APP_NAME"
+cp "$(dirname "$BIN_PATH")/photobrowser-mcp" "$APP/Contents/MacOS/photobrowser-mcp"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 
 # SPM 的资源包（相框字体等）要一并搬进 App，否则 Bundle.module 在打包后找不到

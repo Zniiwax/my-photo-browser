@@ -63,9 +63,10 @@ final class SQLiteDatabase: @unchecked Sendable {
 
     var path: String { String(cString: sqlite3_db_filename(handle, nil)) }
 
-    init(url: URL) throws {
+    init(url: URL, readOnly: Bool = false) throws {
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE))
+            | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "未知错误"
             sqlite3_close(handle)
@@ -74,8 +75,11 @@ final class SQLiteDatabase: @unchecked Sendable {
         self.handle = handle
 
         // WAL：读写不互相阻塞；NORMAL：每次事务不必 fsync 到盘，够安全也快得多。
-        try execute("PRAGMA journal_mode = WAL;")
-        try execute("PRAGMA synchronous = NORMAL;")
+        if !readOnly {
+            try execute("PRAGMA journal_mode = WAL;")
+            try execute("PRAGMA synchronous = NORMAL;")
+        }
+        try execute("PRAGMA busy_timeout = 1500;")
         try execute("PRAGMA foreign_keys = ON;")
     }
 

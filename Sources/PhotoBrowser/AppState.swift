@@ -134,6 +134,7 @@ final class AppState: ObservableObject {
     /// 本地索引库。**打不开也不影响浏览** —— 那时评分这些功能静默降级，
     /// 照片该怎么看还怎么看（索引是附加价值，不该成为单点故障）。
     private(set) var catalog: MediaCatalog?
+    private var catalogChangeObserver: NSObjectProtocol?
 
     /// 网格里出现的那些格子的评分 / 旗标（只装**真正出现在屏幕上过**的，有上限）。
     @Published private(set) var visibleRecords: [String: PhotoRecord] = [:]
@@ -902,6 +903,25 @@ final class AppState: ObservableObject {
             URL(fileURLWithPath: $0).lastPathComponent
         } ?? legacy?.lastPathComponent ?? persistence.recentFolderName
         self.recentFolderAvailable = self.recentWorkspaceCount > 0
+        catalogChangeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: MediaCatalog.localChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.reloadExternalCatalogChanges() }
+        }
+    }
+
+    deinit {
+        if let catalogChangeObserver { DistributedNotificationCenter.default().removeObserver(catalogChangeObserver) }
+    }
+
+    private func reloadExternalCatalogChanges() {
+        guard let catalog else { return }
+        let cachedIDs = Array(visibleRecords.keys)
+        cacheRecords(catalog.records(for: cachedIDs), queried: cachedIDs)
+        rebuildDisplay()
+        pruneSelectionToDisplay()
+        refreshThemeCounts()
+        loadInspectorDetails()
     }
 
     // MARK: - 启动
@@ -1619,8 +1639,6 @@ final class AppState: ObservableObject {
         selectionAnchorID = nil
     }
 
-    // MARK: - 删除（移到废纸篓）
-
     // MARK: - 排版
 
     /// 顶栏「排版」浮层是否开着。
@@ -1654,39 +1672,7 @@ final class AppState: ObservableObject {
         layoutStudio = nil
     }
 
-    // MARK: - AI 编辑
-
-    /// 非 nil 时弹出 AI 编辑工作台。
-    ///
-    /// 和排版并列的另一条支线：排版是「N 张进、1 张出」的几何合成，
-    /// AI 编辑是「N 张进、每张各改一张」的内容改写，所以那边的东西这里一样都不通用。
-    @Published var aiStudio: AIStudioRequest?
-
-    func openAIStudio(presetID: String? = nil) {
-        openAIStudio(with: orderedSelection, presetID: presetID)
-    }
-
-    /// 指定素材打开工作台（查看器里就是「用当前这一张」）。
-    func openAIStudio(with items: [MediaItem], presetID: String? = nil) {
-        // AI 编辑吃的是静态图，视频用不了。
-        let stills = items.filter { $0.kind.isStill }
-        guard !stills.isEmpty else {
-            showBanner("视频不能用于 AI 编辑，请选照片。")
-            return
-        }
-        if stills.count < items.count {
-            showBanner("已跳过 \(items.count - stills.count) 个视频，AI 编辑只用照片。")
-        }
-        aiStudio = AIStudioRequest(
-            items: stills,
-            presetID: presetID,
-            catalog: catalog,
-            persistence: persistence)
-    }
-
-    func closeAIStudio() {
-        aiStudio = nil
-    }
+    // MARK: - 删除（移到废纸篓）
 
     /// 当前上下文里有没有可删除的东西：查看器打开着，或者瀑布流里有选中项。
     var canDeleteFromContext: Bool { viewerItemID != nil || hasSelection }

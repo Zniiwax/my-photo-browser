@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "PhotoBrowser", targets: ["PhotoBrowser"]),
+        .executable(name: "photobrowser-mcp", targets: ["PhotoBrowserMCP"]),
         .library(name: "PhotoBrowserCore", targets: ["PhotoBrowserCore"])
     ],
     targets: [
@@ -36,6 +37,11 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("AppKit")
             ]
+        ),
+        .executableTarget(
+            name: "PhotoBrowserMCP",
+            dependencies: ["PhotoBrowserCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
             name: "PhotoBrowserCoreTests",

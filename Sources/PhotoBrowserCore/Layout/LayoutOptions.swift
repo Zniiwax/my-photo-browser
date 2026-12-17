@@ -40,6 +40,18 @@ public struct LayoutOptions: Sendable, Equatable {
         public var id: String { rawValue }
     }
 
+    /// 横竖混拼的纯色底。黑色延续原来的默认外观。
+    public enum PackBackground: String, Sendable {
+        case black, white
+
+        public var color: LayoutColor {
+            switch self {
+            case .black: return .black
+            case .white: return .white
+            }
+        }
+    }
+
     /// 导出尺寸档位。画布是按社交平台封面定的规格（3:4 = 1080×1440 等），
     /// 2x 就是把画布整体放大一倍，给需要更大成品的场合用。
     public enum CanvasScale: Int, CaseIterable, Sendable, Identifiable {
@@ -144,6 +156,8 @@ public struct LayoutOptions: Sendable, Equatable {
     public var stitchGap: CGFloat = 0
 
     // MARK: 08 横竖混拼
+
+    public var packBackground: PackBackground = .black
 
     /// 图间距，占画布宽度的比例。
     public var packGap: CGFloat = 0.012

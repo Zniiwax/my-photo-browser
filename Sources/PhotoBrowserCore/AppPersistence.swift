@@ -31,7 +31,6 @@ public final class AppPersistence {
         static let catalogMinimumRating = "catalogMinimumRating"
         static let catalogFlag = "catalogFlag"
         static let catalogIncludeRejected = "catalogIncludeRejected"
-        static let aiExpandedPresetGroups = "aiExpandedPresetGroups"
         static let themesExpanded = "themesExpanded"
     }
 
@@ -270,17 +269,6 @@ public final class AppPersistence {
             return defaults.bool(forKey: Key.catalogIncludeRejected)
         }
         set { defaults.set(newValue, forKey: Key.catalogIncludeRejected) }
-    }
-
-    // MARK: - AI 编辑
-
-    /// AI 编辑里展开了哪几组玩法。
-    ///
-    /// 存分组的名字而不是下标：以后往中间插一组，存下来的选择不会串位。
-    /// `nil` 表示用户还没动过 —— 这时候由界面决定默认展开哪一组。
-    public var aiExpandedPresetGroups: [String]? {
-        get { defaults.stringArray(forKey: Key.aiExpandedPresetGroups) }
-        set { defaults.set(newValue, forKey: Key.aiExpandedPresetGroups) }
     }
 
     // MARK: - 侧栏主题区

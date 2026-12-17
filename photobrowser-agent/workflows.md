@@ -76,4 +76,4 @@ When the user cannot decide which frame style fits:
 
 - Need grading on the composed image → resolve-agent, with the composed image as a **new source** (never overwrite the original).
 - Need a genuinely new image → image-agent.
-- Need GUI-only features (rating, AI prompts, folder tidy, trash) → tell the user to do them in PhotoBrowser; no API exists.
+- Need GUI-only features (rating, folder tidy, trash) → tell the user to do them in PhotoBrowser; no API exists.

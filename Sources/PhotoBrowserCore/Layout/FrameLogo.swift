@@ -115,7 +115,8 @@ public struct FrameLogoRegistry: Sendable {
     private let matchTable: [(needle: String, brandID: String)]
     private let brandByID: [String: FrameBrand]
 
-    public static let bundled = FrameLogoRegistry(bundle: .module)
+    public static let bundled = LayoutResources.bundle.map { FrameLogoRegistry(bundle: $0) }
+        ?? FrameLogoRegistry(brands: [], match: [:])
 
     public init(brands: [FrameBrand], match: [String: String]) {
         self.brands = brands

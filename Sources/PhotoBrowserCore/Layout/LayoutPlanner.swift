@@ -104,7 +104,8 @@ public enum LayoutPlanner {
         return LayoutPlan(
             kind: .mixedPack,
             canvasSize: canvas,
-            layers: layers,
+            layers: [.solid(rect: CGRect(origin: .zero, size: canvas), color: options.packBackground.color)] + layers,
+            colors: ["bg_color": options.packBackground.color],
             geometry: [
                 "gap_px": Double((options.packGap * canvas.width).rounded()),
                 "rows": Double(geometry.rowCount),

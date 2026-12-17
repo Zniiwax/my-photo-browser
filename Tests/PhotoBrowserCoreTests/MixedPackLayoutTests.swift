@@ -1,9 +1,62 @@
 import XCTest
 import CoreGraphics
+import ImageIO
 @testable import PhotoBrowserCore
 
 /// 横竖混拼：横图竖图一起排，每张保持原比例，不裁不拉伸。
 final class MixedPackLayoutTests: XCTestCase {
+
+    func testDefaultBackgroundIsExplicitBlack() throws {
+        let images = [solid(40, 30), solid(30, 40)]
+        let plan = try XCTUnwrap(
+            LayoutPlanner.plan(kind: .mixedPack, options: .defaults(for: .mixedPack), sources: images))
+        XCTAssertEqual(
+            plan.layers.first,
+            .solid(rect: CGRect(origin: .zero, size: plan.canvasSize), color: .black))
+    }
+
+    func testBackgroundAppliesToPreviewAndBothExportFormats() throws {
+        let images = [solid(180, 130), solid(130, 180)]
+        for native in [false, true] {
+            for background in [LayoutOptions.PackBackground.black, .white] {
+                var options = LayoutOptions.defaults(for: .mixedPack)
+                options.canvas = CGSize(width: 350, height: 350)
+                options.packPadding = 0.06
+                options.packNativeSize = native
+                options.packBackground = background
+                let expected = background == .black ? 0 : 255
+                for preview in [true, false] {
+                    let plan = try XCTUnwrap(
+                        LayoutPlanner.plan(kind: .mixedPack, options: options, sources: images, preview: preview))
+                    XCTAssertEqual(plan.colors["bg_color"], background.color)
+                    let image = try XCTUnwrap(LayoutRenderer.render(plan: plan, sources: images))
+                    XCTAssertEqual(try marginPixel(image), [expected, expected, expected])
+                    if !preview {
+                        for format in [ExportFormat.png, .jpg] {
+                            let data = try XCTUnwrap(LayoutExporter.data(image, format: format))
+                            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+                            let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                            for channel in try marginPixel(decoded) {
+                                // JPEG 的边缘块可能有少量压缩误差；PNG 必须逐像素完全一致。
+                                XCTAssertEqual(channel, expected, accuracy: format == .png ? 0 : 6)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func marginPixel(_ image: CGImage) throws -> [Int] {
+        let corner = try XCTUnwrap(image.cropping(to: CGRect(x: 2, y: 2, width: 1, height: 1)))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (0..<3).map { Int(pixel[$0]) }
+    }
 
     func testEachPhotoKeepsItsOwnAspectRatio() throws {
         let images = [solid(1200, 800), solid(800, 1200), solid(600, 1800), solid(1600, 900)]

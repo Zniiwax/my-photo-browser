@@ -48,9 +48,6 @@ struct RootView: View {
         .sheet(item: $state.layoutStudio) { request in
             LayoutStudioView(state: state, request: request)
         }
-        .sheet(item: $state.aiStudio) { request in
-            AIStudioView(state: state, request: request)
-        }
         .sheet(item: $state.organizer) { request in
             OrganizerView(state: state, request: request)
         }
@@ -87,7 +84,6 @@ struct RootView: View {
             return state.phase == .gallery
                 && state.currentViewerItem == nil
                 && state.layoutStudio == nil
-                && state.aiStudio == nil
                 && state.isLayoutPickerPresented == false
                 && state.displayItems.isEmpty == false
         }

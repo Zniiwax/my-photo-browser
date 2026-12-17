@@ -94,12 +94,6 @@ struct AppCommands: Commands {
 
             Divider()
 
-            Button("AI 编辑") { state.openAIStudio() }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(!state.hasSelection)
-
-            Divider()
-
             Button("整理文件夹…") { state.openOrganizer() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
 

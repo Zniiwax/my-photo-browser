@@ -370,8 +370,21 @@ struct LayoutStudioView: View {
     }
 
     private var optionsPane: some View {
+        VStack(spacing: 0) {
+            scrollableOptions
+            Divider()
+            // 相框模板等选项很长；格式始终留在导出按钮旁，不跟着选项滚走。
+            exportOptions
+                .padding(DS.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.bar)
+        }
+        .background(DS.Surface.panel)
+    }
+
+    private var scrollableOptions: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
                 section("排版") {
                     VStack(spacing: 4) {
                         ForEach(LayoutKind.allCases) { kind in
@@ -380,6 +393,7 @@ struct LayoutStudioView: View {
                     }
                 }
 
+                Divider()
                 section("画布") {
                     VStack(alignment: .leading, spacing: 8) {
                         if model.kind == .frame {
@@ -394,18 +408,24 @@ struct LayoutStudioView: View {
                                 .font(DS.Text.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                        Picker("", selection: Binding(
-                            get: { model.options.ratio },
-                            set: { model.setRatio($0) })) {
-                            ForEach(LayoutOptions.Ratio.allCases) { ratio in
-                                Text(ratio.title).tag(ratio)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
+                            HStack(spacing: DS.Space.s) {
+                                Picker("画布比例", selection: Binding(
+                                    get: { model.options.ratio },
+                                    set: { model.setRatio($0) })) {
+                                    ForEach(LayoutOptions.Ratio.allCases) { ratio in
+                                        Text(ratio.title).tag(ratio)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
 
-                        HStack(spacing: 8) {
-                            Picker("", selection: Binding(
+                                Text(model.canvasSizeText ?? "—")
+                                    .font(DS.Text.captionNumber)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                            }
+
+                            Picker("画布倍率", selection: Binding(
                                 get: { model.options.canvasScale },
                                 set: { model.setScale($0) })) {
                                 ForEach(LayoutOptions.CanvasScale.allCases) { scale in
@@ -414,13 +434,6 @@ struct LayoutStudioView: View {
                             }
                             .labelsHidden()
                             .pickerStyle(.segmented)
-
-                            Text(model.canvasSizeText ?? "—")
-                                .font(DS.Text.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                        }
                         }
 
                         if model.canMovePhotos || model.canMoveTiles {
@@ -451,26 +464,8 @@ struct LayoutStudioView: View {
                     }
                 }
 
-                section("导出格式") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Picker("", selection: $model.exportFormat) {
-                            ForEach(ExportFormat.allCases) { format in
-                                Text(format == .png ? "PNG · 无损" : "JPG · 更小").tag(format)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-
-                        Text(model.exportFormat == .png
-                             ? "保留全部细节，文件较大；平台转发时仍可能被重新压缩。"
-                             : "高质量 JPEG（94%），文件小得多；每次保存都会再损失一点细节。")
-                            .font(DS.Text.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                section("参数") {
+                Divider()
+                section("样式") {
                     kindOptions
                 }
 
@@ -495,7 +490,25 @@ struct LayoutStudioView: View {
             }
             .padding(DS.Space.l)
         }
-        .background(DS.Surface.panel)
+    }
+
+    private var exportOptions: some View {
+        section("导出格式") {
+            Picker("导出格式", selection: $model.exportFormat) {
+                ForEach(ExportFormat.allCases) { format in
+                    Text(format == .png ? "PNG · 无损" : "JPG · 更小").tag(format)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            Text(model.exportFormat == .png
+                 ? "保留全部细节，文件较大；平台转发时仍可能被重新压缩。"
+                 : "高质量 JPEG（94%），文件小得多；每次保存都会再损失一点细节。")
+                .font(DS.Text.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func layoutRow(_ kind: LayoutKind) -> some View {
@@ -578,6 +591,21 @@ struct LayoutStudioView: View {
         case .frame:
             frameOptions
         case .mixedPack:
+            HStack(spacing: DS.Space.s) {
+                Circle()
+                    .fill(model.options.packBackground == .black ? Color.black : Color.white)
+                    .overlay(Circle().strokeBorder(Color.secondary.opacity(0.6)))
+                    .frame(width: 12, height: 12)
+                    .accessibilityHidden(true)
+                Text("底色")
+                    .font(DS.Text.secondary)
+                Picker("底色", selection: $model.options.packBackground) {
+                    Text("黑色").tag(LayoutOptions.PackBackground.black)
+                    Text("白色").tag(LayoutOptions.PackBackground.white)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
             slider("图间距", value: $model.options.packGap, range: 0...0.05, format: percent)
             slider("四周留白", value: $model.options.packPadding, range: 0...0.06, format: percent)
             Toggle("原图尺寸拼接（更清晰，成品更大）", isOn: $model.options.packNativeSize)
@@ -1130,8 +1158,8 @@ struct LayoutStudioView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(DS.Text.secondaryEmphasis)
-                .foregroundStyle(.secondary)
+                .font(DS.Text.primaryEmphasis)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
     }

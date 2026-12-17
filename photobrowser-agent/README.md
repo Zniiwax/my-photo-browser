@@ -21,7 +21,7 @@ Composes the user's existing photos into finished images using the **same Swift 
 
 ## Known limits — do not promise around these
 
-- **No GUI control.** Rating, AI prompt workbench, folder tidying, delete-to-trash, drag-to-adjust crops and the "换一版" randomizer are GUI-only. There is no programmatic route; say so.
+- **No GUI control.** Rating, folder tidying, delete-to-trash, drag-to-adjust crops and the "换一版" randomizer are GUI-only. There is no programmatic route; say so.
 - **No animation.** Still images only. An animated/music gallery was attempted via DRT and abandoned as unstable on 2026-12-12.
 - **No keyframe / motion.** Static composition only.
 - **Engine is more permissive than the UI.** Layouts have fallbacks for too-few photos (slice one image, reuse photos). The GUI hides those results on purpose. If a job uses a fallback, say so explicitly.

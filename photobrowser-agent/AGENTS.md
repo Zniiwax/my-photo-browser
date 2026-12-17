@@ -50,4 +50,4 @@ Composition rule: **you compose, the other two transform**. Handing a composed i
 - Wants animation / video / music → not this agent. resolve-agent handles timelines; a DRT-based gallery was tried and abandoned as unstable on 2026-12-12 — do not resurrect it without an explicit request.
 - Wants per-node grading, masking, or colour curves → resolve-agent, and only within its stated API limits.
 - Wants photos re-imagined / people removed / new content → image-agent.
-- Wants GUI-only features (rating stars, AI prompt workbench, folder tidying, delete-to-trash) → user must do them in the app; report that honestly rather than faking it.
+- Wants GUI-only features (rating stars, folder tidying, delete-to-trash) → user must do them in the app; report that honestly rather than faking it.

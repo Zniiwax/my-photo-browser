@@ -1,35 +1,53 @@
 import SwiftUI
 import PhotoBrowserCore
 
-/// 顶部信息区：文件夹名 + 数量 + “•••”菜单。
+/// 主行放文件夹和常用操作，下方显示当前范围和读取状态。
 struct HeaderBar: View {
     @ObservedObject var state: AppState
     @State private var isHoveringTitle = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            titleBlock
+        VStack(spacing: DS.Space.xs) {
+            workspaceBar
+                .frame(height: 28)
+            statusBar
+                .frame(height: 28)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, DS.Space.s)
+        .background(.bar)
+    }
 
+    private var workspaceBar: some View {
+        HStack(spacing: DS.Space.m) {
+            HStack(spacing: DS.Space.xs) {
+                Text(title)
+                    .font(DS.Text.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(title)
+                if state.folderURL != nil {
+                    folderSwitcher
+                }
+            }
+
+            // 与原来的顶栏一致，选片操作组紧跟文件夹名称。
             if state.hasSelection {
                 selectionBar
+                    .layoutPriority(1)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 0)
 
-            if !state.roots.isEmpty {
-                ratingFilterMenu
+            HStack(spacing: DS.Space.s) {
+                if !state.roots.isEmpty {
+                    ratingFilterMenu
+                }
+                searchField
             }
 
-            searchField
-
-            if let progress = state.analysisProgress {
-                analysisIndicator(progress)
-            } else if state.isScanning {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 16, height: 16)
-            }
+            Divider().frame(height: 16)
 
             // 工作区栏的开关。窄窗口下把左栏收起来，网格能多出两列。
             Button {
@@ -54,10 +72,6 @@ struct HeaderBar: View {
             .help(state.showInspector ? "收起信息栏（⌘⌥I）" : "显示信息栏（⌘⌥I）")
 
             if !state.roots.isEmpty {
-                aiEditButton
-            }
-
-            if !state.roots.isEmpty {
                 layoutMenu
             }
 
@@ -72,9 +86,29 @@ struct HeaderBar: View {
                 menu
             }
         }
-        .padding(.horizontal, 20)
-        .frame(height: 58)
-        .background(.bar)
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: DS.Space.m) {
+            if let subtitle {
+                Text(subtitle)
+                    .font(DS.Text.secondary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(subtitle)
+            }
+
+            Spacer(minLength: 0)
+
+            if let progress = state.analysisProgress {
+                analysisIndicator(progress)
+                    .fixedSize()
+            } else if state.isScanning {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
+            }
+        }
     }
 
     /// 有选中项时出现：数量 + 分享 + 删除 + 取消。
@@ -147,7 +181,7 @@ struct HeaderBar: View {
             TextField("搜内容：日落 / 花 / 月亮…", text: $state.searchText)
                 .textFieldStyle(.plain)
                 .font(DS.Text.primary)
-                .frame(width: 170)
+                .frame(minWidth: 100, idealWidth: 170, maxWidth: 170)
                 .focused($searchFocused)
                 // 输入框里按 ⎋：先清空，再退出输入状态（不关窗口、不影响网格）。
                 .onExitCommand {
@@ -232,24 +266,6 @@ struct HeaderBar: View {
         }
     }
 
-    /// AI 编辑。和「排版」并排：都是「选中之后能做什么」，只是出的东西不一样。
-    ///
-    /// 这里直接进工作台，不像排版那样先弹一层挑排版 —— 玩法列表本来就是工作台右栏的
-    /// 主要内容，再在前面加一层选择器属于多一道门。
-    private var aiEditButton: some View {
-        Button {
-            state.openAIStudio()
-        } label: {
-            Label("AI 编辑", systemImage: "wand.and.stars")
-                .font(DS.Text.primary)
-        }
-        .buttonStyle(.plain)
-        .disabled(!state.hasSelection)
-        .help(state.hasSelection
-              ? "用 AI 改选中的 \(state.selectionCount) 张，逐张处理"
-              : "先选中照片：单击缩略图就是选中，⌘ 点击加选，⇧ 点击连选")
-    }
-
     /// 「整理」按钮：按日期 / 类型把一堆散着的文件分类好。
     private var organizeButton: some View {
         Button {
@@ -260,29 +276,6 @@ struct HeaderBar: View {
         }
         .buttonStyle(.plain)
         .help("把一堆 RAW / HIF / 照片 / 视频按「照片·视频 → 日期 → 类型」分类好（⌘⇧O）")
-    }
-
-    /// 标题区：App 名或当前文件夹名 + 数量副标题。
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(DS.Text.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                if state.folderURL != nil {
-                    // 文件夹切换入口：下拉箭头（原生菜单，避免影响标题样式）
-                    folderSwitcher
-                }
-            }
-            if let subtitle {
-                Text(subtitle)
-                    .font(DS.Text.primary)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
     }
 
     private var folderSwitcher: some View {

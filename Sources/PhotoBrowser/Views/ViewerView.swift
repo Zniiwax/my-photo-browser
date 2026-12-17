@@ -160,21 +160,6 @@ struct ViewerView: View {
                 help: "图片信息（I）",
                 action: toggleInfoPanel)
 
-            // 用 AI 改这一张。打开的是同一个工作台，只是队列里只有它一张。
-            Button {
-                state.openAIStudio(with: [item])
-            } label: {
-                Image(systemName: "wand.and.stars")
-                    .font(DS.Text.primaryEmphasis)
-                    // 和排版、删除同一档：这是动作按钮，不是开关。
-                    .foregroundStyle(theme.primary)
-                    .frame(width: 26, height: 26)
-                    .background(theme.circle, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("AI 编辑")
-            .help("用 AI 改这一张")
-
             // 用当前这一张做版式图。要多张就回瀑布流先选好 —— 两条路径各管一件事。
             //
             // 这里必须是普通 Button，不能是 Menu：Menu 走 .borderlessButton 样式时

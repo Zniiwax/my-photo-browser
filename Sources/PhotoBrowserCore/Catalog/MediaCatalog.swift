@@ -10,20 +10,22 @@ public final class MediaCatalog: @unchecked Sendable {
 
     /// 标签/特征值是哪一版模型算的。换模型时用它挑出需要重算的记录。
     public static let currentModelID = "vision-classify-r2"
+    public static let localChangeNotification = Notification.Name("local.photobrowser.catalogChanged")
 
     private let database: SQLiteDatabase
     /// v2 删掉了没人读的 `photo_label`（FTS5）表 —— 它每次写入都要维护，却从来没被查询过，
     /// 白白让标签存储翻倍、每次写多两条语句。搜索走的是 `photo.labels` 列。
-    /// v3 加了 `ai_preset`：用户自己存的 AI 玩法。
     /// v4 加了 `fingerprint`：内容指纹，文件改名 / 移动后靠它把标注认回来。
     private static let schemaVersion = 4
 
-    public init(url: URL) throws {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true)
-        database = try SQLiteDatabase(url: url)
-        try migrate()
+    public init(url: URL, readOnly: Bool = false) throws {
+        if !readOnly {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+        }
+        database = try SQLiteDatabase(url: url, readOnly: readOnly)
+        if !readOnly { try migrate() }
     }
 
     /// App 默认的位置：`~/Library/Application Support/PhotoBrowser/catalog.sqlite`。
@@ -57,20 +59,6 @@ public final class MediaCatalog: @unchecked Sendable {
         if database.userVersion < 2 {
             try database.execute("DROP TABLE IF EXISTS photo_label;")
         }
-        // v3：用户自己存的 AI 玩法。放在这个库里是因为它和评分 / 标签属于同一类东西 ——
-        // 我们自己产生的、删了也不影响照片的。所以「删掉这个库只丢评分和标签」这条边界
-        // 现在要读成「丢评分、标签和自建玩法」，照片本身仍然毫发无损。
-        try database.execute("""
-        CREATE TABLE IF NOT EXISTS ai_preset (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          prompt TEXT NOT NULL,
-          compare TEXT NOT NULL DEFAULT 'auto',
-          note TEXT,
-          created REAL NOT NULL DEFAULT 0,
-          updated REAL NOT NULL DEFAULT 0
-        );
-        """)
         // v4：内容指纹。**主键仍然是 path** —— 加一列、扫描时修复，
         // 比"把主键换成指纹"这种一次性大手术安全得多：
         // 前者的失败模式是"和今天一样"，后者是"迁移中途丢数据"。
@@ -452,88 +440,6 @@ public final class MediaCatalog: @unchecked Sendable {
             record.labelsModelID.map { SQLiteDatabase.Value.text($0) } ?? .null,
             .real(record.updated.timeIntervalSince1970)
         ])
-    }
-
-    // MARK: - AI 玩法（用户自建）
-
-    /// 用户自己存下来的玩法，按存下来的先后排（先存的在上）。
-    ///
-    /// 顺序用 `created` 而不是 `updated`：改个名字就让整列重排、下次点错位置，
-    /// 比"新的排在最后"更烦人。
-    public func aiPresets() -> [AIEditPreset] {
-        var presets: [AIEditPreset] = []
-        try? database.query(
-            "SELECT id, name, prompt, compare, note FROM ai_preset ORDER BY created ASC;"
-        ) { row in
-            guard let id = row.text(0), let name = row.text(1), let prompt = row.text(2) else { return }
-            presets.append(AIEditPreset(
-                id: id,
-                name: name,
-                group: .mine,
-                summary: AIEditPreset.summary(fromPrompt: prompt),
-                input: .single,
-                compare: AIEditPreset.Compare(rawValue: row.text(3) ?? "") ?? .auto,
-                prompt: prompt,
-                note: row.text(4),
-                source: .user))
-        }
-        return presets
-    }
-
-    /// 存一条玩法。同一个 id 再存一次就是改名 / 改提示词，`created` 保持不动。
-    @discardableResult
-    public func saveAIPreset(
-        id: String = AIEditPreset.makeUserID(),
-        name: String,
-        prompt: String,
-        compare: AIEditPreset.Compare = .auto
-    ) throws -> AIEditPreset {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { throw AIEditError.emptyPresetName }
-        guard !trimmedPrompt.isEmpty else { throw AIEditError.emptyPrompt }
-
-        let now = Date().timeIntervalSince1970
-        let created = aiPresetCreated(id: id) ?? now
-        try database.run("""
-        INSERT INTO ai_preset(id, name, prompt, compare, note, created, updated)
-        VALUES(?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          prompt = excluded.prompt,
-          compare = excluded.compare,
-          updated = excluded.updated;
-        """, [
-            .text(id),
-            .text(trimmedName),
-            .text(trimmedPrompt),
-            .text(compare.rawValue),
-            .null,
-            .real(created),
-            .real(now)
-        ])
-
-        return AIEditPreset(
-            id: id,
-            name: trimmedName,
-            group: .mine,
-            summary: AIEditPreset.summary(fromPrompt: trimmedPrompt),
-            input: .single,
-            compare: compare,
-            prompt: trimmedPrompt,
-            source: .user)
-    }
-
-    public func deleteAIPreset(id: String) throws {
-        try database.run("DELETE FROM ai_preset WHERE id = ?;", [.text(id)])
-    }
-
-    private func aiPresetCreated(id: String) -> Double? {
-        var created: Double?
-        try? database.query("SELECT created FROM ai_preset WHERE id = ?;", [.text(id)]) {
-            created = $0.real(0)
-        }
-        return created
     }
 
     // MARK: - 行 → 记录

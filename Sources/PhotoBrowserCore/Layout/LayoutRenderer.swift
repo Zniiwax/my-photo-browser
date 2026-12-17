@@ -300,7 +300,7 @@ public enum LayoutRenderer {
 
         let directory = "Logos/" + (asset as NSString).deletingLastPathComponent
         let name = (asset as NSString).lastPathComponent
-        guard let url = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: directory),
+        guard let url = LayoutResources.url(name: name, extension: "png", subdirectory: directory),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
 
@@ -450,7 +450,7 @@ public enum LayoutRenderer {
     static let outfitRegistered: Bool = {
         var registered = false
         for face in outfitFaces.values {
-            guard let url = Bundle.module.url(forResource: face, withExtension: "ttf") else { continue }
+            guard let url = LayoutResources.url(name: face, extension: "ttf") else { continue }
             if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { registered = true }
         }
         return registered
