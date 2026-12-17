@@ -45,6 +45,8 @@ public struct LayoutOptions: Sendable, Equatable {
     public enum CanvasScale: Int, CaseIterable, Sendable, Identifiable {
         case x1 = 1
         case x2 = 2
+        case x3 = 3
+        case x4 = 4
 
         public var id: Int { rawValue }
 
@@ -141,6 +143,16 @@ public struct LayoutOptions: Sendable, Equatable {
     /// 实际渲染时按长图宽度等比缩放，所以 1080 宽时这个数就是真实间距。
     public var stitchGap: CGFloat = 0
 
+    // MARK: 08 横竖混拼
+
+    /// 图间距，占画布宽度的比例。
+    public var packGap: CGFloat = 0.012
+    /// 四周留白，占画布宽度的比例。
+    public var packPadding: CGFloat = 0.02
+    /// true = 按源图像素 1:1 排布（原图尺寸），不缩到社交画幅。
+    /// 成品会大得多，但 6K 原图的细节能完整保留。
+    public var packNativeSize: Bool = false
+
     public init() {}
 
     /// 这一张该用哪个焦点：单独调过就用它的，否则用整组默认值。
@@ -174,6 +186,12 @@ public struct LayoutOptions: Sendable, Equatable {
             // 相框的画布是「照片 + 留白」，跟照片自己的尺寸走，不用比例预设。
             options.ratio = .auto
             options.frameTemplateID = FrameTemplate.builtIn.first?.id
+        case .mixedPack:
+            // 截图里的默认玩法是方形封面；16:9 横幅在界面上一键切。
+            options.ratio = .r1x1
+            options.packGap = 0.012
+            options.packPadding = 0.02
+            options.packNativeSize = false
         }
         return options
     }

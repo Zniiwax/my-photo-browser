@@ -154,6 +154,30 @@ final class ExportFolderScanTests: XCTestCase {
         XCTAssertEqual(items.map(\.fileName), ["真照片.png"])
     }
 
+    func testExportProductsBesideOriginalsAreNotScanned() async throws {
+        // 成品现在直接写在选中的目录里，和原图混在一起 —— 两种都得认出来。
+        try TestSupport.writeImage(to: root.appendingPathComponent("IMG_3705.JPG"), width: 50, height: 50)
+        try TestSupport.writeImage(
+            to: root.appendingPathComponent("2026-09-27 143022 横竖混拼.png"),
+            width: 50, height: 50)
+        try TestSupport.writeImage(
+            to: root.appendingPathComponent("2026-09-27 143022 色块 + 单图.jpg"),
+            width: 50, height: 50)
+
+        let nested = root.appendingPathComponent("子目录", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try TestSupport.writeImage(to: nested.appendingPathComponent("真照片2.jpg"), width: 50, height: 50)
+        try TestSupport.writeImage(
+            to: nested.appendingPathComponent("2026-09-27 143023 散落拼贴.jpg"),
+            width: 50, height: 50)
+
+        var names: [String] = []
+        for await event in MediaScanner(includeVideos: true).scan(folder: root) {
+            if case .batch(let batch) = event { names.append(contentsOf: batch.map(\.fileName)) }
+        }
+        XCTAssertEqual(Set(names), ["IMG_3705.JPG", "真照片2.jpg"])
+    }
+
     func testExportFolderNameMatchesWhatTheExporterUses() {
         // 扫描器跳过的名字必须和导出器建的名字一模一样。
         XCTAssertEqual(ExportDirectory.folderName, "PhotoBrowser 导出")

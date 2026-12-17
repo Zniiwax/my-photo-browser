@@ -468,6 +468,63 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(ExportNaming.sanitize("   "), "排版")
     }
 
+    func testJPEGDataIsValid() throws {
+        let image = solidImage(width: 40, height: 24)
+        let data = try XCTUnwrap(LayoutExporter.jpegData(image))
+        XCTAssertGreaterThan(data.count, 8)
+
+        // JPEG 魔数：FF D8 … FF D9
+        XCTAssertEqual(Array(data.prefix(2)), [0xFF, 0xD8])
+        XCTAssertEqual(Array(data.suffix(2)), [0xFF, 0xD9])
+
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(decoded.width, 40)
+        XCTAssertEqual(decoded.height, 24)
+    }
+
+    func testJPEGFileNameUsesJPGExtension() {
+        let date = Date(timeIntervalSince1970: 0)
+        let name = ExportNaming.fileName(
+            name: "横竖混拼", date: date, format: .jpg,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!)
+        XCTAssertEqual(name, "1970-01-01 080000 横竖混拼.jpg")
+    }
+
+    func testExportProductDetection() {
+        // 认得出自己的成品：两种格式、带序号、带源图名。
+        XCTAssertTrue(ExportNaming.isExportProduct("2026-09-27 143022 散落拼贴.png"))
+        XCTAssertTrue(ExportNaming.isExportProduct("2026-09-27 143022 横竖混拼.jpg"))
+        XCTAssertTrue(ExportNaming.isExportProduct("2026-09-27 143022 色块 + 单图-3.png"))
+        XCTAssertTrue(ExportNaming.isExportProduct("2026-09-27 143022 色块 + 单图 IMG_3705.jpg"))
+        XCTAssertTrue(ExportNaming.isExportProduct("2026-09-27 143022 相框.PNG"))
+
+        // 不误伤用户的原图。
+        XCTAssertFalse(ExportNaming.isExportProduct("IMG_3705.JPG"))
+        XCTAssertFalse(ExportNaming.isExportProduct("DSC0001.ARW"))
+        XCTAssertFalse(ExportNaming.isExportProduct("2026-09-27 143022 随手拍.heic"))
+        XCTAssertFalse(ExportNaming.isExportProduct("2026-09-27 14302 少了位.png"))
+        XCTAssertFalse(ExportNaming.isExportProduct("2026/09/27 143022 散落拼贴.png"))
+        XCTAssertFalse(ExportNaming.isExportProduct("散落拼贴.png"))
+    }
+
+    func testWriteRespectsFormat() throws {
+        let directory = try TestSupport.makeTempDirectory(name: "fmt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = solidImage(width: 32, height: 32)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let jpg = try LayoutExporter.write(
+            image, into: directory, name: "横竖混拼", format: .jpg, date: date)
+        XCTAssertEqual(jpg.pathExtension, "jpg")
+        XCTAssertEqual(Array(try Data(contentsOf: jpg).prefix(2)), [0xFF, 0xD8])
+
+        let png = try LayoutExporter.write(
+            image, into: directory, name: "横竖混拼", format: .png, date: date)
+        XCTAssertEqual(png.pathExtension, "png")
+        XCTAssertEqual(Array(try Data(contentsOf: png).prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
+
     func testDefaultExportDirectorySitsUnderDownloads() {
         let suggested = ExportDirectory.suggested
         XCTAssertEqual(suggested.lastPathComponent, "PhotoBrowser 导出")

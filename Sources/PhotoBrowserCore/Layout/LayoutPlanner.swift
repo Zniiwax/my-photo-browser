@@ -44,7 +44,76 @@ public enum LayoutPlanner {
             return stitch(options: options, sources: used, notes: notes, preview: preview)
         case .frame:
             return frame(options: options, sources: used, notes: notes)
+        case .mixedPack:
+            return mixedPack(options: options, sources: used, notes: notes, preview: preview)
         }
+    }
+
+    // MARK: - 08 横竖混拼
+
+    /// 横图竖图一起拼：每张保持原比例，整组出一张。
+    ///
+    /// 「原图尺寸」模式下画布由排布结果决定，不套社交比例；超大画布会按硬上限等比缩小，
+    /// 并在 `notes` 里说明。其余模式沿用 `ratio` + `canvasScale` 的画布规格。
+    static func mixedPack(
+        options: LayoutOptions,
+        sources: [CGImage],
+        notes: [LayoutNoteKind],
+        preview: Bool
+    ) -> LayoutPlan {
+        let sizes = sources.map { CGSize(width: $0.width, height: $0.height) }
+        var target: CGSize?
+        if !options.packNativeSize {
+            let base = options.canvas ?? options.ratio.pixelSize
+                ?? CGSize(width: 1080, height: 1080)
+            let scale = options.canvasScale.multiplier
+            target = CGSize(
+                width: max(1, (base.width * scale).rounded(.toNearestOrEven)),
+                height: max(1, (base.height * scale).rounded(.toNearestOrEven)))
+        }
+        let geometry = MixedPackLayout.geometry(
+            sourceSizes: sizes,
+            targetSize: target,
+            gap: options.packGap,
+            padding: options.packPadding,
+            native: options.packNativeSize,
+            preview: preview)
+
+        var resultNotes = notes
+        if geometry.clamped { resultNotes.append(.clampedGeometry) }
+
+        // 手动平移：只挪位置，不缩放（缩了就不是原图像素了，跟这个排版的初衷冲突）。
+        // 落点同时写进 tileRects / tileBaseRects，界面就能像散落拼贴那样按到哪张拖哪张。
+        let canvas = geometry.canvasSize
+        var baseRects: [CGRect] = []
+        var placedRects: [CGRect] = []
+        let layers: [LayoutLayer] = geometry.placements.map { placement in
+            let base = placement.rect
+            let offset = options.tileOffsets[placement.index] ?? .zero
+            let raw = ScatterTile.scaled(
+                base: base, scale: 1, anchor: CGPoint(x: 0.5, y: 0.5),
+                offset: offset, canvas: canvas)
+            let rect = ScatterTile.clamped(raw, canvas: canvas)
+            baseRects.append(base)
+            placedRects.append(rect)
+            return .photo(
+                source: PhotoSource(index: placement.index),
+                rect: rect,
+                focus: CGPoint(x: 0.5, y: 0.5))
+        }
+        return LayoutPlan(
+            kind: .mixedPack,
+            canvasSize: canvas,
+            layers: layers,
+            geometry: [
+                "gap_px": Double((options.packGap * canvas.width).rounded()),
+                "rows": Double(geometry.rowCount),
+                "scale": Double(geometry.effectiveScale)
+            ],
+            tileRects: placedRects,
+            tileBaseRects: baseRects,
+            sourceIndices: geometry.placements.map(\.index),
+            notes: resultNotes)
     }
 
     // MARK: - 01 色块 + 单图

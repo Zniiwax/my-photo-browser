@@ -209,6 +209,8 @@ public enum OrganizerPlanner {
                     if normalizedPath(child) == excluded { continue }
                     if recursive { stack.append(child) }
                 } else {
+                    // 排版成品写在素材目录里，别当成待整理的文件搬走。
+                    if ExportNaming.isExportProduct(child.lastPathComponent) { continue }
                     found.append(child)
                 }
             }

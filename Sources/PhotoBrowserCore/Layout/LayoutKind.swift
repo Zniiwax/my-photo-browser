@@ -9,6 +9,7 @@ public enum LayoutKind: String, CaseIterable, Sendable, Identifiable {
     case filmstrip
     case stitch
     case frame
+    case mixedPack = "mixed-pack"
 
     public var id: String { rawValue }
 }
@@ -53,7 +54,7 @@ extension LayoutKind {
     public var usesSampledColor: Bool {
         switch self {
         case .colorBlockSingle, .insetPhoto, .threeBand: return true
-        case .scatterCollage, .filmstrip, .stitch, .frame: return false
+        case .scatterCollage, .filmstrip, .stitch, .frame, .mixedPack: return false
         }
     }
 
@@ -84,6 +85,9 @@ extension LayoutKind {
         case .frame:
             // 给单张照片加相框，每张各出一张。
             return LayoutInputRule(minimum: 1, recommended: 1, maximum: 1, perInput: true)
+        case .mixedPack:
+            // 横竖混拼：一组照片出一张，截图里的玩法是 1–72 张。
+            return LayoutInputRule(minimum: 2, recommended: 4, maximum: 72, perInput: false)
         }
     }
 }

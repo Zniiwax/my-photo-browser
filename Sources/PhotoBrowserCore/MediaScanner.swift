@@ -149,6 +149,9 @@ public struct MediaScanner: Sendable {
                         }
 
                         if isSymlink { continue }
+                        // 排版成品直接写在选中的文件夹里，扫描时跳过 —— 否则照片墙会
+                        // 凭空多出一堆自己刚导出的 PNG/JPG（判据见 ExportNaming）。
+                        if ExportNaming.isExportProduct(entry.lastPathComponent) { continue }
                         guard let kind = SupportedFormats.kind(for: entry) else { continue }
                         if kind.isVideo && !includeVideos { continue }
 

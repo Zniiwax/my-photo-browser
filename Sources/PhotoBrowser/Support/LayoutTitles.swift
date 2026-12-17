@@ -21,6 +21,7 @@ extension LayoutKind {
         case .filmstrip: return "胶片条"
         case .stitch: return "长图拼接"
         case .frame: return "相机相框"
+        case .mixedPack: return "横竖混拼"
         }
     }
 
@@ -34,6 +35,7 @@ extension LayoutKind {
         case .filmstrip: return "几张宽画幅纵向叠起来"
         case .stitch: return "几张原比例照片竖着拼成一条长图"
         case .frame: return "照片加留白，配上机型和曝光参数"
+        case .mixedPack: return "横图竖图一起拼，每张不裁不拉伸"
         }
     }
 
@@ -99,6 +101,8 @@ extension LayoutOptions.CanvasScale {
         switch self {
         case .x1: return "1×"
         case .x2: return "2×"
+        case .x3: return "3×"
+        case .x4: return "4×"
         }
     }
 }

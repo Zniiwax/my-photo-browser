@@ -261,6 +261,24 @@ final class OrganizerTests: XCTestCase {
         XCTAssertEqual(plan.countsByVariant[.other], 1)
     }
 
+    func testPlanIgnoresLayoutExportProducts() throws {
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        let dest = root.appendingPathComponent("archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+
+        try writeFile("source/DSC_20230915.JPG")
+        try writeFile("source/2026-09-27 143022 横竖混拼.png")
+        try writeFile("source/2026-09-27 143022 色块 + 单图.jpg")
+        let nested = source.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try writeFile("source/sub/2026-09-27 143023 散落拼贴.jpg")
+
+        let options = OrganizerOptions(dest: dest)
+        let plan = OrganizerPlanner.plan(sources: [source], options: options)
+
+        XCTAssertEqual(plan.entries.map(\.source.lastPathComponent), ["DSC_20230915.JPG"])
+    }
+
     func testPlanSkipsEmptyFileWithReason() throws {
         let source = root.appendingPathComponent("source", isDirectory: true)
         let dest = root.appendingPathComponent("archive", isDirectory: true)

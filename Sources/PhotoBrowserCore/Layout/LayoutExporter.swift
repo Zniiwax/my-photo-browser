@@ -3,10 +3,22 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
+/// 成品的文件格式。
+public enum ExportFormat: String, CaseIterable, Sendable, Identifiable {
+    case png
+    case jpg
+
+    public var id: String { rawValue }
+    public var fileExtension: String { rawValue }
+
+    /// JPEG 的压缩质量。0.94 在照片细节和体积之间偏质量这一侧。
+    public var jpegQuality: CGFloat { 0.94 }
+}
+
 /// 成品导出。
 public enum LayoutExporter {
 
-    /// 编码成 8bit PNG。
+    /// 编码成 8bit PNG（无损）。
     public static func pngData(_ image: CGImage) -> Data? {
         let opaque = flattened(image) ?? image
         let data = NSMutableData()
@@ -15,6 +27,28 @@ public enum LayoutExporter {
         CGImageDestinationAddImage(destination, opaque, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
+    }
+
+    /// 编码成 JPEG。图片已经过 `flattened`，没有 alpha 通道，不会出黑边。
+    public static func jpegData(_ image: CGImage, quality: CGFloat = 0.94) -> Data? {
+        let opaque = flattened(image) ?? image
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: min(max(quality, 0), 1)
+        ]
+        CGImageDestinationAddImage(destination, opaque, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+
+    /// 按格式编码。
+    public static func data(_ image: CGImage, format: ExportFormat) -> Data? {
+        switch format {
+        case .png: return pngData(image)
+        case .jpg: return jpegData(image, quality: format.jpegQuality)
+        }
     }
 
     /// 成品全是实色，导出前把 alpha 通道去掉：
@@ -34,7 +68,13 @@ public enum LayoutExporter {
 
     @discardableResult
     public static func writePNG(_ image: CGImage, to url: URL) throws -> URL {
-        guard let data = pngData(image) else { throw LayoutExportError.encodingFailed }
+        guard let data = pngData(image) else { throw LayoutExportError.encodingFailed(.png) }
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    @discardableResult
+    public static func writeData(_ data: Data, to url: URL) throws -> URL {
         try data.write(to: url, options: .atomic)
         return url
     }
@@ -45,6 +85,7 @@ public enum LayoutExporter {
     ///   - name: 排版名（中文），只用于文件名。
     ///   - index: 批量出图时的序号，从 1 开始；单张传 nil 不加序号。
     ///   - sourceName: 成品的源图文件名（1:1 排版批量时用，替代序号）。
+    ///   - format: PNG 或 JPEG，同时决定扩展名。默认 PNG，兼容老调用。
     @discardableResult
     public static func write(
         _ image: CGImage,
@@ -52,22 +93,28 @@ public enum LayoutExporter {
         name: String,
         sourceName: String? = nil,
         index: Int? = nil,
+        format: ExportFormat = .png,
         date: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> URL {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        let base = ExportNaming.fileName(name: name, date: date, sourceName: sourceName, index: index)
+        let base = ExportNaming.fileName(
+            name: name, date: date, sourceName: sourceName, index: index, format: format)
         let target = ExportNaming.uniqueURL(in: directory, fileName: base, fileManager: fileManager)
-        return try writePNG(image, to: target)
+        guard let encoded = data(image, format: format) else {
+            throw LayoutExportError.encodingFailed(format)
+        }
+        return try writeData(encoded, to: target)
     }
 }
 
 public enum LayoutExportError: Error, LocalizedError {
-    case encodingFailed
+    case encodingFailed(ExportFormat? = nil)
 
     public var errorDescription: String? {
         switch self {
-        case .encodingFailed: return "PNG 编码失败"
+        case .encodingFailed(let format?): return "\(format.fileExtension.uppercased()) 编码失败"
+        case .encodingFailed: return "图片编码失败"
         }
     }
 }
@@ -85,6 +132,7 @@ public enum ExportNaming {
         date: Date,
         sourceName: String? = nil,
         index: Int? = nil,
+        format: ExportFormat = .png,
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> String {
@@ -95,7 +143,27 @@ public enum ExportNaming {
         let stamp = formatter.string(from: date)
         let source = sourceName.map { " " + sanitize(stem(of: $0)) } ?? ""
         let suffix = index.map { "-\($0)" } ?? ""
-        return "\(stamp) \(sanitize(name))\(source)\(suffix).png"
+        return "\(stamp) \(sanitize(name))\(source)\(suffix).\(format.fileExtension)"
+    }
+
+    /// 这是不是本 App 导出的成品（供扫描器 / 整理器排除）。
+    ///
+    /// 导出的文件名一律以 `yyyy-MM-dd HHmmss ` 开头，后缀是 `png` 或 `jpg` —— 这个格式
+    /// 是 `fileName` 独家生成的，拿它当判据既不用记排版名，也不会误伤用户的原图
+    ///（相机文件名是 `IMG_1234.JPG` / `DSC0001.ARW` 那一类）。
+    public static func isExportProduct(_ fileName: String) -> Bool {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        guard ext == "png" || ext == "jpg" else { return false }
+        // "2026-09-27 143022 " = 18 个字符（10 位日期 + 空格 + 6 位时间 + 空格）。
+        let prefix = String(fileName.prefix(18))
+        guard prefix.count == 18, prefix.last == " " else { return false }
+        let chars = Array(prefix.dropLast())   // 去掉结尾空格，剩 17 位
+        guard chars.count == 17 else { return false }
+        let digitRanges = [0..<4, 5..<7, 8..<10, 11..<17]
+        for range in digitRanges {
+            guard chars[range].allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        }
+        return chars[4] == "-" && chars[7] == "-" && chars[10] == " "
     }
 
     /// 去掉扩展名 —— 文件名已经在前面带了格式信息，`IMG_1234.JPG` 里的 `.JPG` 只是噪音。

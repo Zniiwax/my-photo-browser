@@ -25,6 +25,8 @@ final class LayoutStudioModel: ObservableObject {
     @Published var materials: [MediaItem]
     @Published var kind: LayoutKind
     @Published var options: LayoutOptions
+    /// 成品格式。PNG 无损但大，JPG 有损但小 —— 发社交平台选 JPG，归档选 PNG。
+    @Published var exportFormat: ExportFormat = .png
 
     @Published private(set) var outputs: [CGImage] = []
     /// 当前这一张的预览图。拖滑杆时用它 —— 只出这一张、源图也小一号，
@@ -45,7 +47,7 @@ final class LayoutStudioModel: ObservableObject {
     /// 为什么需要它：成品要留在内存里供预览条使用，所以张数被 1.5GB 的预算掐着
     /// （相框这种原图尺寸的成品一张就接近 100MB）。几百张的需求只能靠"不攒"来解决 ——
     /// 代价是批量时没有逐张预览，所以界面上要写明。
-    private var streamingExportTarget: (directory: URL, name: String)?
+    private var streamingExportTarget: (directory: URL, name: String, format: ExportFormat)?
     private var streamingExportWritten: [URL] = []
     private var streamingExportFailed = 0
     /// 自动取色的结果（整张照片、不带区域）。用来生成同族色。
@@ -66,6 +68,13 @@ final class LayoutStudioModel: ObservableObject {
     @Published private(set) var stickerWarning: String?
 
     private var sourceCache: [String: CGImage] = [:]
+    /// 缓存键必须带上解码尺寸：切 1×→2×、换比例、从别的排版切到相框时，
+    /// 同一张照片需要按不同上限重新解码，否则会拿小图去画大画布。
+    private static func sourceCacheKey(_ id: String, maxPixelSize: Int) -> String {
+        "\(id)@\(maxPixelSize)"
+    }
+    /// 当前这一轮全分辨率渲染用的解码上限。取色时要按它换算源图坐标。
+    private var currentSourceMaxPixelSize: Int = LayoutImageLoader.defaultMaxPixelSize
     /// 源图尺寸。比图本身小得多，1:1 批量渲染时把源图放掉也留着它 ——
     /// 「在预览上点一下取色」要靠它把点击位置换算回源图坐标。
     private var sourceSizeCache: [String: CGSize] = [:]
@@ -84,9 +93,14 @@ final class LayoutStudioModel: ObservableObject {
     /// 当前小样是按哪张素材、哪个留白倍数出的 —— 一样就不用重出。
     private var templateThumbnailKey: String?
 
-    init(items: [MediaItem], kind: LayoutKind) {
+    /// 打开排版面板时主界面选中的文件夹。成品直接写进这里，不另建子文件夹。
+    /// nil（还没建工作区）时退回「下载」目录本身。
+    private let exportDirectoryOverride: URL?
+
+    init(items: [MediaItem], kind: LayoutKind, exportDirectory: URL? = nil) {
         self.materials = items
         self.kind = kind
+        self.exportDirectoryOverride = exportDirectory
         var options = LayoutOptions.defaults(for: kind)
         // 胶片条默认 3 条；照片不够 3 张时按实际张数来 —— 一上来就循环复用看着像出错。
         if kind == .filmstrip { options.frames = min(3, max(1, items.count)) }
@@ -163,6 +177,11 @@ final class LayoutStudioModel: ObservableObject {
             self.options.sampleRegion = carriedRegion
         }
         self.options.sticker = carriedSticker
+        // 挪过的位置是按「第几张小图」记的，两种自由摆位的编号含义不同。
+        // 离开或切换时清掉，免得散落拼贴的摆位串到横竖混拼上。
+        tileOffsets.removeAll()
+        tileScales.removeAll()
+        tileAnchors.removeAll()
         isPickingColor = false
         previewIndex = 0
         render()
@@ -349,7 +368,7 @@ final class LayoutStudioModel: ObservableObject {
         case .colorBlockSingle: return "色块颜色"
         case .insetPhoto: return "底色"
         case .threeBand: return "色带颜色"
-        case .scatterCollage, .filmstrip, .stitch, .frame: return nil
+        case .scatterCollage, .filmstrip, .stitch, .frame, .mixedPack: return nil
         }
     }
 
@@ -515,9 +534,9 @@ final class LayoutStudioModel: ObservableObject {
         let startOffset: CGPoint
     }
 
-    /// 这一下按在哪张小图上。散落拼贴之外、或按在底图上时返回 nil。
+    /// 这一下按在哪张小图上。散落拼贴和横竖混拼可以挪；其它排版、或按在底图上时返回 nil。
     func tileDrag(atCanvasPoint point: CGPoint) -> TileDrag? {
-        guard kind == .scatterCollage,
+        guard canMoveTiles,
               let plan = currentPlan else { return nil }
         let canvas = plan.canvasSize
         guard canvas.width >= 1, canvas.height >= 1 else { return nil }
@@ -657,17 +676,18 @@ final class LayoutStudioModel: ObservableObject {
             forClamped: clamped, base: base, scale: scale, anchor: anchor, canvas: plan.canvasSize)
     }
 
-    /// 能不能挪小图：散落拼贴才有自由摆位，别的排版格子是定死的。
-    var canMoveTiles: Bool { kind == .scatterCollage }
+    /// 能不能挪照片：散落拼贴和横竖混拼有自由摆位，别的排版格子是定死的。
+    var canMoveTiles: Bool { kind == .scatterCollage || kind == .mixedPack }
 
     /// 当前这一份成品的源图尺寸，顺序与 plan 里的 `source.index` 对齐。
     private func sourceSizes(forPlanAt index: Int) -> [CGSize] {
         let items = kind.inputRule.perInput
             ? (renderedMaterials.indices.contains(index) ? [renderedMaterials[index]] : [])
             : renderedMaterials
+        let key = { Self.sourceCacheKey($0, maxPixelSize: self.currentSourceMaxPixelSize) }
         return items.map { item in
-            if let size = sourceSizeCache[item.id] { return size }
-            guard let image = sourceCache[item.id] else { return .zero }
+            if let size = sourceSizeCache[key(item.id)] { return size }
+            guard let image = sourceCache[key(item.id)] else { return .zero }
             return CGSize(width: image.width, height: image.height)
         }
     }
@@ -842,6 +862,8 @@ final class LayoutStudioModel: ObservableObject {
 
             let wantsColor = kind.usesSampledColor
             let maxPixelSize = Self.sourceMaxPixelSize(kind: kind, options: options)
+            // 记下这一轮用的解码上限，取色换算和源图缓存键都跟着它走。
+            self.currentSourceMaxPixelSize = maxPixelSize
             let renderStarted = Date()
             // 贴纸素材跟着每一块一起传给渲染层：plan 里只有位置，像素由调用方递进去。
             let stickerBatch: StickerBatch = {
@@ -924,7 +946,8 @@ final class LayoutStudioModel: ObservableObject {
                     for (index, image) in result.0.enumerated() {
                         let source = loaded.indices.contains(index) ? loaded[index].item.fileName : nil
                         if let url = try? LayoutExporter.write(
-                            image, into: target.directory, name: target.name, sourceName: source) {
+                            image, into: target.directory, name: target.name,
+                            sourceName: source, format: target.format) {
                             self.streamingExportWritten.append(url)
                         } else {
                             self.streamingExportFailed += 1
@@ -1143,10 +1166,14 @@ final class LayoutStudioModel: ObservableObject {
 
     /// 源图解码的长边上限。
     ///
-    /// 相框的成品就是原图尺寸，源图得按原分辨率解；别的排版的画布最大 1920（2× 时 3840），
-    /// 按 4096 解出来纯属浪费 —— 一张 4096px 的图就是 45MB。
+    /// 相框和「原图尺寸」混拼要按原分辨率解；别的排版按成品画布长边 ×1.15 解，
+    /// 再高就是浪费。上限 6144，和查看器一致。
     static func sourceMaxPixelSize(kind: LayoutKind, options: LayoutOptions) -> Int {
         if kind == .frame { return LayoutImageLoader.defaultMaxPixelSize }
+        if kind == .mixedPack && options.packNativeSize {
+            // 原图尺寸拼图：源图就是成品的像素来源，必须按原分辨率解。
+            return LayoutImageLoader.defaultMaxPixelSize
+        }
         if kind == .stitch {
             // 长图每段的宽度就是照片要铺到的宽度（1080 × 档位），
             // 源图得比它宽才不糊 —— 竖图的长边比宽度大得多，所以按 2 倍留。
@@ -1171,7 +1198,8 @@ final class LayoutStudioModel: ObservableObject {
         var loaded = [CGImage?](repeating: nil, count: items.count)
         await withTaskGroup(of: (Int, CGImage?).self) { group in
             for (index, item) in items.enumerated() {
-                if let cached = sourceCache[item.id] {
+                let key = Self.sourceCacheKey(item.id, maxPixelSize: maxPixelSize)
+                if let cached = sourceCache[key] {
                     loaded[index] = cached
                     continue
                 }
@@ -1182,9 +1210,14 @@ final class LayoutStudioModel: ObservableObject {
             for await (index, image) in group {
                 loaded[index] = image
                 guard let image, items.indices.contains(index) else { continue }
-                sourceSizeCache[items[index].id] = CGSize(width: image.width, height: image.height)
+                let key = Self.sourceCacheKey(items[index].id, maxPixelSize: maxPixelSize)
+                sourceSizeCache[key] = CGSize(width: image.width, height: image.height)
                 if cache {
-                    sourceCache[items[index].id] = image
+                    sourceCache[key] = image
+                    // 1× / 2× / 4× / 相框各存一份，键里带尺寸后要给它一个上限。
+                    if sourceCache.count > 24 {
+                        sourceCache.removeValue(forKey: sourceCache.keys.first!)
+                    }
                 }
             }
         }
@@ -1207,12 +1240,13 @@ final class LayoutStudioModel: ObservableObject {
 
     // MARK: - 导出
 
-    /// 导出到哪里。
+    /// 导出到哪里：打开面板时主界面选中的那个文件夹，**直接写进去，不新建子文件夹**。
     ///
-    /// 跟着素材走：在**素材所在目录的外面**新建一个文件夹。
-    /// 素材是 `赤柱/HIF/` 里的那些，导出成品就落在 `赤柱/PhotoBrowser 导出/`。
+    /// 没有工作区（没选中任何文件夹）时退回「下载」目录本身 —— 同样不新建子文件夹。
     var exportDirectory: URL {
-        ExportDirectory.suggested(for: materials.map(\.url))
+        if let exportDirectoryOverride { return exportDirectoryOverride }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
     }
 
     /// 这次要不要走流式：1:1 排版、而且张数超过内存预算的上限。
@@ -1231,7 +1265,7 @@ final class LayoutStudioModel: ObservableObject {
             status = "正在出全分辨率的成品，稍等一下再导出。"
             return
         }
-        streamingExportTarget = (exportDirectory, kind.title)
+        streamingExportTarget = (exportDirectory, kind.title, exportFormat)
         streamingExportWritten = []
         streamingExportFailed = 0
         streamingExportProgress = (0, materials.count)
@@ -1285,7 +1319,8 @@ final class LayoutStudioModel: ObservableObject {
                     into: exportDirectory,
                     name: kind.title,
                     sourceName: source,
-                    index: number))
+                    index: number,
+                    format: exportFormat))
             }
             lastExportURLs = written
             status = written.count == 1

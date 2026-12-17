@@ -24,7 +24,9 @@ struct LayoutStudioView: View {
 
     init(state: AppState, request: LayoutStudioRequest) {
         self.state = state
-        _model = StateObject(wrappedValue: LayoutStudioModel(items: request.items, kind: request.kind))
+        // 导出跟着主界面选中的文件夹走；面板打开期间这个目录固定，不会中途跳到别的目录去。
+        _model = StateObject(wrappedValue: LayoutStudioModel(
+            items: request.items, kind: request.kind, exportDirectory: state.folderURL))
     }
 
     var body: some View {
@@ -330,7 +332,7 @@ struct LayoutStudioView: View {
                     Button("在访达中显示") { model.revealExport() }
                         .buttonStyle(.link)
                         .font(DS.Text.secondary)
-                        .help("导出位置：\(model.exportDirectory.path)")
+                        .help("导出位置（主界面选中的文件夹）：\(model.exportDirectory.path)")
                 }
             }
 
@@ -344,7 +346,7 @@ struct LayoutStudioView: View {
             .disabled(model.outputs.isEmpty && !model.shouldStreamExport)
             .help(model.shouldStreamExport
                   ? "这批有 \(model.materials.count) 张，超过一次留在内存里的上限 —— 会改成「出一张写一张」，不逐张预览"
-                  : "导出到 \(model.exportDirectory.path)")
+                  : "导出到主界面选中的文件夹：\(model.exportDirectory.path)")
 
             if let progress = model.streamingExportProgress {
                 Text("已写 \(progress.done)/\(progress.total)")
@@ -386,6 +388,11 @@ struct LayoutStudioView: View {
                             Text("跟照片同尺寸 + 留白 · \(model.canvasSizeText ?? "—")")
                                 .font(DS.Text.caption)
                                 .foregroundStyle(.secondary)
+                        } else if model.kind == .mixedPack && model.options.packNativeSize {
+                            // 原图尺寸模式下画布由排布结果决定，比例和尺寸档都不生效。
+                            Text("原图尺寸 · 画布按拼图总尺寸 · \(model.canvasSizeText ?? "—")")
+                                .font(DS.Text.caption)
+                                .foregroundStyle(.secondary)
                         } else {
                         Picker("", selection: Binding(
                             get: { model.options.ratio },
@@ -418,9 +425,11 @@ struct LayoutStudioView: View {
 
                         if model.canMovePhotos || model.canMoveTiles {
                             HStack(alignment: .top, spacing: 8) {
-                                Text(model.canMoveTiles
-                                     ? "拖动小图挪位置 · 触控板捏合缩放小图 · 按住 ⌥ 拖动换照片的裁切"
-                                     : "在预览上拖动照片，换它露出来的那一块")
+                                Text(model.kind == .mixedPack
+                                     ? "拖动照片挪位置（只挪动，不缩放，保持原图清晰）"
+                                     : model.canMoveTiles
+                                         ? "拖动小图挪位置 · 触控板捏合缩放小图 · 按住 ⌥ 拖动换照片的裁切"
+                                         : "在预览上拖动照片，换它露出来的那一块")
                                     .font(DS.Text.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -439,6 +448,25 @@ struct LayoutStudioView: View {
                                 }
                             }
                         }
+                    }
+                }
+
+                section("导出格式") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("", selection: $model.exportFormat) {
+                            ForEach(ExportFormat.allCases) { format in
+                                Text(format == .png ? "PNG · 无损" : "JPG · 更小").tag(format)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+
+                        Text(model.exportFormat == .png
+                             ? "保留全部细节，文件较大；平台转发时仍可能被重新压缩。"
+                             : "高质量 JPEG（94%），文件小得多；每次保存都会再损失一点细节。")
+                            .font(DS.Text.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -549,6 +577,11 @@ struct LayoutStudioView: View {
             slider("拼接间距", value: $model.options.stitchGap, range: 0...40, format: pixels)
         case .frame:
             frameOptions
+        case .mixedPack:
+            slider("图间距", value: $model.options.packGap, range: 0...0.05, format: percent)
+            slider("四周留白", value: $model.options.packPadding, range: 0...0.06, format: percent)
+            Toggle("原图尺寸拼接（更清晰，成品更大）", isOn: $model.options.packNativeSize)
+                .font(DS.Text.secondary)
         }
     }
 

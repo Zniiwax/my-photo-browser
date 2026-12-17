@@ -6,8 +6,9 @@ import CoreText
 /// 读排版用的源图。
 public enum LayoutImageLoader {
 
-    /// 长边上限。排版成品最大也就 1920px，源图不需要按原分辨率全解出来。
-    public static let defaultMaxPixelSize = 4096
+    /// 长边上限。2×/3×/4× 成品和原图尺寸拼图都需要比 1080 大得多的源图，
+    /// 上限太低会让「放大画布」变成「放大一张已经缩小过的小图」，看起来就是糊。
+    public static let defaultMaxPixelSize = 6144
 
     /// 读取一张照片，摆正 EXIF 方向并限制长边。
     ///
@@ -67,9 +68,10 @@ public enum LayoutRenderer {
             case .photo(let source, let rect, let focus):
                 guard let image = resolve(source, in: sources) else { continue }
                 if plan.kind == .stitch
+                    || plan.kind == .mixedPack
                     || (plan.kind == .scatterCollage
                         && plan.tileIndex(forRect: rect) != nil) {
-                    // 长图拼接和小图：整张都要露出来，不能裁。
+                    // 长图拼接、横竖混拼和小图：整张都要露出来，不能裁。
                     drawContain(image, in: rect, context: context)
                 } else {
                     drawCover(image, in: rect, focus: focus, context: context)
