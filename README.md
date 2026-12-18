@@ -1,5 +1,7 @@
 # macOS 摄影文件夹浏览器 v1
 
+中文 · [English](README.en.md)
+
 依据《macOS 摄影文件夹浏览器 v1 UI/UX 设计文档》实现的原生 SwiftUI App（macOS 14+，已在 macOS 26 / Xcode 16.2 上构建验证）。
 
 ![App 图标](Resources/AppIcon-preview.png)
